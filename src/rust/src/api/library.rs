@@ -1,6 +1,6 @@
 use crate::api::models::{
-    COVER_SIZE_MEDIUM, PlaylistDetailsDto, SimpleAlbumDto, SimpleArtistDto, SimplePlaylistDto,
-    SimpleTrackDto,
+    COVER_SIZE_MEDIUM, LikedTracksEvent, PlaylistDetailsDto, SimpleAlbumDto, SimpleArtistDto,
+    SimplePlaylistDto, SimpleTrackDto,
 };
 use crate::app::AppContext;
 use crate::frb_generated::StreamSink;
@@ -950,9 +950,11 @@ pub(crate) async fn get_favorite_playlist_details(
     crate::api::content::get_playlist_details(ctx, uid, kind, query).await
 }
 
+/// Streams the liked-tracks collection in sequences of [`LikedTracksEvent`]:
+/// `Reset`, zero or more `Tracks` chunks, then `Done`.
 pub async fn liked_tracks_stream(
     ctx: &AppContext,
-    sink: StreamSink<Vec<SimpleTrackDto>>,
+    sink: StreamSink<LikedTracksEvent>,
     query: Option<String>,
 ) {
     let mut changed_rx = ctx.audio.signals.library_changed_rx.clone();
@@ -1013,17 +1015,16 @@ pub async fn liked_tracks_stream(
         last_sent_disliked = disliked_ids_set.clone();
         first_run = false;
 
-        // ALWAYS send an empty vec to signal a new data sequence (for reset/replacement)
-        // This ensures the frontend knows that a new sequence of chunks is starting.
-        if sink.add(vec![]).is_err() {
+        // ALWAYS start with Reset: the frontend keeps the visible list until
+        // the first `Tracks` chunk arrives, so reloads don't flash empty.
+        if sink.add(LikedTracksEvent::Reset).is_err() {
             return;
         }
 
+        let mut sent_count: usize = 0;
         if liked_ids.is_empty() {
-            // If the list is truly empty, we send another empty vec as the data itself.
-            if sink.add(vec![]).is_err() {
-                return;
-            }
+            // If the list is truly empty, `Done { total: 0 }` is the whole
+            // sequence and tells the UI to show an empty list.
             last_sent_count = 0;
 
             // If local is empty and not searching, might need sync
@@ -1041,7 +1042,6 @@ pub async fn liked_tracks_stream(
 
             // 3. Filter and stream DTOs in chunks
             let mut dtos = Vec::with_capacity(50);
-            let mut sent_count: usize = 0;
 
             for dto in all_dtos.into_iter().filter(|d| {
                 query_lower
@@ -1053,7 +1053,10 @@ pub async fn liked_tracks_stream(
                 if dtos.len() >= 50 {
                     sent_count += dtos.len();
                     if sink
-                        .add(std::mem::replace(&mut dtos, Vec::with_capacity(50)))
+                        .add(LikedTracksEvent::Tracks(std::mem::replace(
+                            &mut dtos,
+                            Vec::with_capacity(50),
+                        )))
                         .is_err()
                     {
                         return;
@@ -1063,7 +1066,7 @@ pub async fn liked_tracks_stream(
 
             if !dtos.is_empty() {
                 sent_count += dtos.len();
-                if sink.add(dtos).is_err() {
+                if sink.add(LikedTracksEvent::Tracks(dtos)).is_err() {
                     return;
                 }
             }
@@ -1073,11 +1076,17 @@ pub async fn liked_tracks_stream(
             if query_lower.is_none() {
                 last_sent_count = sent_count;
             }
+        }
 
-            // If we were searching but found nothing, send empty list to show "No results"
-            if sent_count == 0 && query_lower.is_some() && sink.add(vec![]).is_err() {
-                return;
-            }
+        // A search that found nothing also ends here (`total == 0`), which is
+        // how the UI shows "No results".
+        if sink
+            .add(LikedTracksEvent::Done {
+                total: sent_count as u32,
+            })
+            .is_err()
+        {
+            return;
         }
 
         // Wait for signal changes

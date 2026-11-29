@@ -31,10 +31,6 @@ final FlutterSignal<int> likedTracksLoadedSignal = signal<int>(0);
 
 /// Last known full liked-tracks count (0 = unknown yet). Shown as "N / M".
 final FlutterSignal<int> likedTracksExpectedSignal = signal<int>(0);
-
-/// Last fully loaded unfiltered liked-tracks list. Backs local search
-/// filtering so typing doesn't trigger a full Rust rebuild per keystroke.
-final List<SimpleTrackDto> _likedFullCache = [];
 final FlutterSignal<Set<String>> downloadedTracksSignal = signal<Set<String>>(
   {},
 );
@@ -101,13 +97,12 @@ Future<void> _loadMembership(String trackId) async {
   _cacheMembership(trackId, containing.toSet());
 }
 
-StreamSubscription<List<SimpleTrackDto>>? _likedSub;
+StreamSubscription<LikedTracksEvent>? _likedSub;
 final Debouncer _librarySearchDebouncer = Debouncer();
 final List<SimpleTrackDto> _likedAccum = [];
 final Set<String> _likedAccumIds = {};
 Timer? _likedFlushTimer;
 bool _likedFlushPending = false;
-Timer? _likedIdleTimer;
 
 void _cancelLikedFlushTimer() {
   _likedFlushTimer?.cancel();
@@ -115,20 +110,6 @@ void _cancelLikedFlushTimer() {
 }
 
 void _resetLikedAccum() {
-  _cancelLikedFlushTimer();
-  _likedIdleTimer?.cancel();
-  _likedIdleTimer = null;
-  _likedAccum.clear();
-  _likedAccumIds.clear();
-  _likedFlushPending = false;
-}
-
-/// Clears the chunk accumulator without touching the idle/load-finished
-/// timer. Used inside the stream chunk handler: the handler arms the idle
-/// timer on every chunk, so a full reset here would cancel the timer it
-/// just started and leave `isLibraryLoadingSignal` stuck `true` on short
-/// (single-chunk) or empty libraries.
-void _clearLikedAccumContents() {
   _cancelLikedFlushTimer();
   _likedAccum.clear();
   _likedAccumIds.clear();
@@ -160,7 +141,6 @@ Future<void> disposeLibrary() async {
   isLibraryLoadingSignal.value = false;
   likedTracksLoadedSignal.value = 0;
   likedTracksExpectedSignal.value = 0;
-  _likedFullCache.clear();
   librarySearchQuerySignal.value = '';
   downloadedTracksSignal.value = {};
   downloadingTracksSignal.value = {};
@@ -295,23 +275,18 @@ Future<void> refreshLikedTracks({String? query, bool force = false}) async {
   // so "N / M" still shows a denominator during reloads.
   likedTracksLoadedSignal.value = 0;
 
-  // Do not clear the list immediately to avoid flickering.
-  // It will be cleared upon receiving the first chunk or reset signal.
+  // Do not clear the list immediately to avoid flickering: it is replaced by
+  // the first `Tracks` chunk of the new sequence (or emptied at `Done`).
   isLibraryLoadingSignal.value = true;
 
-  StreamSubscription<List<SimpleTrackDto>>? sub;
-  var isFirstChunk = true;
+  StreamSubscription<LikedTracksEvent>? sub;
+  var isSequenceStart = true;
   final isSearch = query?.trim().isNotEmpty ?? false;
 
   void publishAccum() {
     _likedFlushPending = false;
     likedTracksSignal.value = List.of(_likedAccum);
-    if (!isSearch) {
-      _likedFullCache
-        ..clear()
-        ..addAll(_likedAccum);
-      likedTracksLoadedSignal.value = _likedAccum.length;
-    }
+    if (!isSearch) likedTracksLoadedSignal.value = _likedAccum.length;
   }
 
   void scheduleFlush() {
@@ -327,107 +302,57 @@ Future<void> refreshLikedTracks({String? query, bool force = false}) async {
     });
   }
 
-  // The Rust stream never closes on its own (it waits on library_changed),
-  // so "load finished" = no new chunks for a while. On idle, drop the
-  // loading flag and remember the count as the expected total.
-  void restartIdleTimer() {
-    _likedIdleTimer?.cancel();
-    // Huge lists stream hundreds of chunks with slow gaps (parallel
-    // fetch_tracks still round-trips): don't declare "done" on a 500ms
-    // pause mid-load.
-    final idle = _likedAccum.length > 500
-        ? const Duration(milliseconds: 2000)
-        : const Duration(milliseconds: 500);
-    _likedIdleTimer = Timer(idle, () {
-      _likedIdleTimer = null;
-      if (sub != _likedSub) return;
-      isLibraryLoadingSignal.value = false;
-      if (!isSearch && _likedAccum.isNotEmpty) {
-        likedTracksExpectedSignal.value = _likedAccum.length;
-      }
-    });
-  }
-
   sub = likedTracksStream(ctx: ctx, query: query).listen(
-    (chunk) {
+    (event) {
       if (sub != _likedSub) {
         unawaited(sub?.cancel());
         return;
       }
-      isLibraryLoadingSignal.value = true;
-      restartIdleTimer();
-
-      if (chunk.isEmpty) {
-        if (isFirstChunk) {
-          // Second empty chunk in a row or initial empty chunk when already expecting first
-          // means the list is truly empty.
-          _clearLikedAccumContents();
-          likedTracksSignal.value = [];
-          if (!isSearch) {
-            _likedFullCache.clear();
-            likedTracksLoadedSignal.value = 0;
-          }
-          isFirstChunk = false;
-        } else {
-          // First empty chunk serves as a reset signal for a new data sequence.
-          // We set isFirstChunk to true so that the next non-empty chunk REPLACES the list.
-          // NOTE: must not cancel the idle timer armed above.
-          _clearLikedAccumContents();
-          isFirstChunk = true;
-        }
-      } else {
-        if (isFirstChunk) {
-          // Replace old list with the first result of a new search or update.
-          // Publish immediately for fast first paint.
-          // NOTE: must not cancel the idle timer armed above.
-          _clearLikedAccumContents();
-          for (final t in chunk) {
+      switch (event) {
+        case LikedTracksEvent_Reset():
+          isSequenceStart = true;
+          _resetLikedAccum();
+        case LikedTracksEvent_Tracks(:final field0):
+          for (final t in field0) {
             if (_likedAccumIds.add(t.id)) _likedAccum.add(t);
           }
-          publishAccum();
-          isFirstChunk = false;
-        } else {
-          // Accumulate subsequent chunks with incremental dedup (O(1) per
-          // track) and publish throttled copies instead of one signal
-          // update per 50-track chunk.
-          var added = false;
-          for (final t in chunk) {
-            if (_likedAccumIds.add(t.id)) {
-              _likedAccum.add(t);
-              added = true;
-            }
-          }
-          if (added) {
+          if (!isSearch) likedTracksLoadedSignal.value = _likedAccum.length;
+          if (isSequenceStart) {
+            // Fast first paint; later chunks are published throttled.
+            isSequenceStart = false;
+            publishAccum();
+          } else {
             _likedFlushPending = true;
             scheduleFlush();
           }
-        }
+        case LikedTracksEvent_Done(:final total):
+          _cancelLikedFlushTimer();
+          publishAccum();
+          isLibraryLoadingSignal.value = false;
+          // Keep the previous denominator when the list is empty.
+          if (!isSearch && total > 0) {
+            likedTracksExpectedSignal.value = total;
+          }
       }
     },
     onDone: () {
       if (sub != _likedSub) return;
       _cancelLikedFlushTimer();
-      _likedIdleTimer?.cancel();
-      _likedIdleTimer = null;
       if (_likedFlushPending) publishAccum();
       isLibraryLoadingSignal.value = false;
     },
     onError: (_) {
       if (sub != _likedSub) return;
       _cancelLikedFlushTimer();
-      _likedIdleTimer?.cancel();
-      _likedIdleTimer = null;
       isLibraryLoadingSignal.value = false;
     },
   );
   _likedSub = sub;
 }
 
-/// Finds a cached DTO for optimistic like handling (full cache first).
+/// Finds the DTO of a track that is already in the visible liked list, so an
+/// optimistic re-like can insert it immediately (removal only needs the id).
 SimpleTrackDto? findLikedDto(String baseId) {
-  for (final t in _likedFullCache) {
-    if (t.id == baseId) return t;
-  }
   for (final t in _likedAccum) {
     if (t.id == baseId) return t;
   }
@@ -435,10 +360,10 @@ SimpleTrackDto? findLikedDto(String baseId) {
 }
 
 /// Optimistic like/unlike for instant list feedback (mirrors the official
-/// client): mutates the visible list + full cache immediately; the Rust
-/// stream reconciles via reset shortly after, so a wrong guess is silently
-/// corrected. Removal needs only the id; insertion needs the DTO (without
-/// it the stream brings the track).
+/// client): mutates the visible list immediately; the Rust stream reconciles
+/// via reset shortly after, so a wrong guess is silently corrected. Removal
+/// needs only the id; insertion needs the DTO (without it the stream brings
+/// the track).
 /// Returns the optimistic liked state that was applied (`true` = inserted).
 bool applyLikeOptimistic({
   required String trackId,
@@ -447,19 +372,16 @@ bool applyLikeOptimistic({
 }) {
   final baseId = baseTrackId(trackId);
   // Prefer the source DTO's authoritative flag (the queue DTO reflects the
-  // server's liked state); fall back to the local caches. Without this, a
-  // track liked server-side but absent from the not-yet-loaded liked caches
+  // server's liked state); fall back to the visible liked list. Without this,
+  // a track liked server-side but absent from the not-yet-loaded liked list
   // would optimistically *insert* on an unlike toggle. [liked] overrides both
   // so a failed Rust toggle can restore the exact previous state.
   final effectiveLiked =
       liked ??
-      ((track?.isLiked ?? false) ||
-          _likedAccumIds.contains(baseId) ||
-          _likedFullCache.any((t) => t.id == baseId));
+      ((track?.isLiked ?? false) || _likedAccumIds.contains(baseId));
   if (effectiveLiked) {
     _likedAccumIds.remove(baseId);
     _likedAccum.removeWhere((t) => t.id == baseId);
-    _likedFullCache.removeWhere((t) => t.id == baseId);
     likedTracksSignal.value = likedTracksSignal.value
         .where((t) => t.id != baseId)
         .toList();
@@ -482,49 +404,14 @@ bool applyLikeOptimistic({
     isDisliked: dto.isDisliked,
   );
   if (_likedAccumIds.add(baseId)) _likedAccum.insert(0, normalized);
-  _likedFullCache.insert(0, normalized);
-  // Respect an active search filter: don't leak non-matching tracks into it.
-  final query = librarySearchQuerySignal.value.trim().toLowerCase();
-  if (query.isEmpty || _likedTrackMatchesQuery(normalized, query)) {
+  // With an active search filter the Rust stream re-sends the filtered
+  // sequence right after the toggle, so don't guess whether it matches here.
+  if (librarySearchQuerySignal.value.isEmpty) {
     likedTracksSignal.value = [
       normalized,
       ...likedTracksSignal.value.where((t) => t.id != baseId),
     ];
   }
-  return true;
-}
-
-/// Local equivalent of Rust `track_dto_matches_query` (title/artists/album,
-/// case-insensitive): filters the cached full liked-tracks list without a
-/// Rust round-trip.
-bool _likedTrackMatchesQuery(SimpleTrackDto t, String q) {
-  if (t.title.toLowerCase().contains(q)) return true;
-  for (final a in t.artists) {
-    if (a.name.toLowerCase().contains(q)) return true;
-  }
-  final album = t.album;
-  return album != null && album.toLowerCase().contains(q);
-}
-
-/// Filters the cached full liked-tracks list locally. Returns false when the
-/// cache is empty and the caller should fall back to the Rust query stream
-/// (e.g. library opened with a persisted query before the first full load).
-bool filterLikedTracksLocally(String query) {
-  if (_likedFullCache.isEmpty) return false;
-  // The cache is updated incrementally during the bulk load, so filtering
-  // it mid-load would show a truncated list and cancel the full stream
-  // (`_likedSub`), leaving the cache partial. Fall back to the Rust query
-  // stream while the unfiltered load is still in progress.
-  if (isLibraryLoadingSignal.value) return false;
-  final oldSub = _likedSub;
-  _likedSub = null;
-  unawaited(oldSub?.cancel());
-  _resetLikedAccum();
-  isLibraryLoadingSignal.value = false;
-  final q = query.toLowerCase();
-  likedTracksSignal.value = _likedFullCache
-      .where((t) => _likedTrackMatchesQuery(t, q))
-      .toList();
   return true;
 }
 
@@ -541,13 +428,11 @@ void setLibrarySearchQuery(String query) {
   }
 
   _librarySearchDebouncer.run(() {
-    // Check if the query changed while waiting
-    if (librarySearchQuerySignal.value == trimmedQuery) {
-      // Prefer the local cache: no full Rust rebuild per keystroke.
-      if (!filterLikedTracksLocally(trimmedQuery)) {
-        unawaited(refreshLikedTracks(query: trimmedQuery, force: true));
-      }
-    }
+    // Check if the query changed while waiting. The match itself lives in
+    // Rust (`track_dto_matches_query`): one rule for the stream and this
+    // search, at the cost of one rebuild per (debounced) query.
+    if (librarySearchQuerySignal.value != trimmedQuery) return;
+    unawaited(refreshLikedTracks(query: trimmedQuery, force: true));
   }, const Duration(milliseconds: 300));
 }
 

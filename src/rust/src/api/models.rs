@@ -216,6 +216,22 @@ pub struct QueueNeighborhoodDto {
     pub next: Option<SimpleTrackDto>,
 }
 
+/// One step of a liked-tracks stream sequence.
+///
+/// The stream marks boundaries explicitly: previously they were empty `Vec`s
+/// and the frontend had to tell "sequence starts here" from "the list is
+/// really empty" by position.
+#[flutter_rust_bridge::frb(unignore)]
+#[derive(Debug, Clone)]
+pub enum LikedTracksEvent {
+    /// A new sequence starts; drop the chunks accumulated so far.
+    Reset,
+    /// Tracks of the current sequence, in liked order.
+    Tracks(Vec<SimpleTrackDto>),
+    /// Sequence finished; `total` is how many tracks it carried.
+    Done { total: u32 },
+}
+
 #[flutter_rust_bridge::frb(ignore)]
 impl SimpleTrackDto {
     pub fn from_yandex<S: std::hash::BuildHasher>(
