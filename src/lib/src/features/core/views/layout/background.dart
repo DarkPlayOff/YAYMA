@@ -170,7 +170,10 @@ class _BlurredCoverBackgroundState extends State<BlurredCoverBackground> {
         _show(entry, rawUrl);
       }
     } on Object catch (e) {
-      appLog(AppLogLevel.debug, 'blurred cover background failed for $rawUrl: $e');
+      appLog(
+        AppLogLevel.debug,
+        'blurred cover background failed for $rawUrl: $e',
+      );
     } finally {
       if (seq == _seq) _pendingUrl = null;
     }
@@ -346,9 +349,32 @@ class WaveBackground extends StatefulWidget {
 }
 
 class _WaveBackgroundState extends State<WaveBackground> {
-  // Both shaders are loaded up front: each one is a compiled program already
-  // bundled, and having them ready makes switching styles instant.
+  // Loaded up front so switching styles is instant.
   final Map<VibeStyle, ui.FragmentShader> _shaders = {};
+  // Snow's own clock, so the bass-warped tick clock never jerks it. It lives
+  // here, not in the painter, so a painter rebuild (style or resolution change)
+  // does not restart the snowfall mid-air.
+  final Stopwatch _clock = Stopwatch()..start();
+  Duration? _lastSnowTick;
+  double _snowTime = 0;
+
+  // Called from paint(), not build(): the painter repaints on every tick, while
+  // build() only runs when a setting changes.
+  double _snowClock() {
+    final now = _clock.elapsed;
+    final last = _lastSnowTick;
+    _lastSnowTick = now;
+    if (last != null) {
+      // Clamped: after the widget was hidden or the app was minimised, a huge
+      // gap would teleport the whole snowfall.
+      final dt = math.min((now - last).inMicroseconds / 1e6, 0.1);
+      // Quarter speed on pause.
+      _snowTime =
+          (_snowTime + dt * (stablePlayingSignal.value ? 1 : 0.25)) % 3600;
+    }
+    return _snowTime;
+  }
+
   late List<double>? _cachedThemePalette;
   double _devicePixelRatio = 1;
 
@@ -400,6 +426,7 @@ class _WaveBackgroundState extends State<WaveBackground> {
               shader: shader,
               style: style,
               signal: vibeTickSignal,
+              snowClock: _snowClock,
               devicePixelRatio: _devicePixelRatio,
               renderScale: vibeRenderScaleSignal.value,
             ),
@@ -414,6 +441,7 @@ class PixelPerfectVibePainter extends CustomPainter {
   final ui.FragmentShader shader;
   final VibeStyle style;
   final FlutterSignal<F32Array26> signal;
+  final double Function() snowClock;
   final double devicePixelRatio;
   final double renderScale;
   // One entry per curtain layer (back to front), aurora only.
@@ -435,24 +463,25 @@ class PixelPerfectVibePainter extends CustomPainter {
     required this.shader,
     required this.style,
     required this.signal,
+    required this.snowClock,
     required this.devicePixelRatio,
     required this.renderScale,
   }) : super(repaint: signal);
 
   final Paint _shaderPaint = Paint();
-  final Paint _upscalePaint = Paint()
-    ..filterQuality = FilterQuality.medium
-    ..blendMode = BlendMode.screen;
+  // Upscales the low-res layer; the filter itself is set per paint (its scale
+  // depends on the widget size).
+  final Paint _upscalePaint = Paint()..blendMode = BlendMode.screen;
 
-  // Uniform indices must match shaders/vibe_aurora.frag and
-  // shaders/vibe_wave.frag, which share indices 0-23. All per-frame constants
-  // are computed here once per tick instead of per fragment.
+  // Uniform indices must match shaders/vibe_aurora.frag,
+  // shaders/vibe_wave.frag and shaders/vibe_snow.frag, which share indices
+  // 0-23. All per-frame constants are computed here once per tick instead of
+  // per fragment.
   @override
   void paint(Canvas canvas, Size size) {
     final u = signal.value;
     if (u.length < 26) return;
     final t = u[0];
-    final isAurora = style == VibeStyle.aurora;
 
     final physicalScale = devicePixelRatio * renderScale;
     final lowWidth = math.max(1, (size.width * physicalScale).round());
@@ -461,38 +490,55 @@ class PixelPerfectVibePainter extends CustomPainter {
     final lowH = lowHeight.toDouble();
 
     // Normalized screen coords expected by the shader: y in [-1, 1].
-    final f =
-        1.0 / (math.min(lowW, lowH) * (isAurora ? 1.0 : _waveViewScale));
+    final viewScale = style == VibeStyle.wave ? _waveViewScale : 1.0;
+    final f = 1.0 / (math.min(lowW, lowH) * viewScale);
+    // Snow ignores the tick clock (it is warped by the bass), see _snowClock.
+    final snow = style == VibeStyle.snow;
+    final clockTime = snow ? snowClock() : t;
     shader
       ..setFloat(0, lowW * f)
       ..setFloat(1, lowH * f)
       ..setFloat(2, 2.0 * f)
-      ..setFloat(3, t * 0.5)
-      ..setFloat(4, t * 0.01);
+      // Snow drifts slower than the other styles.
+      ..setFloat(3, clockTime * (snow ? 0.3 : 0.5))
+      ..setFloat(4, clockTime * 0.01);
     for (var i = 0; i < 18; i++) {
       shader.setFloat(6 + i, u[8 + i]);
     }
 
-    if (isAurora) {
-      _setAuroraUniforms(u, t);
-    } else {
-      _setWaveUniforms(u, t);
+    switch (style) {
+      case VibeStyle.aurora:
+        _setAuroraUniforms(u, t);
+      case VibeStyle.wave:
+        _setWaveUniforms(u, t);
+      case VibeStyle.snow:
+        break;
     }
 
     _shaderPaint.shader = shader;
-    final recorder = ui.PictureRecorder();
-    Canvas(recorder).drawRect(Rect.fromLTWH(0, 0, lowW, lowH), _shaderPaint);
-    final picture = recorder.endRecording();
-    final image = picture.toImageSync(lowWidth, lowHeight);
-    picture.dispose();
-
-    canvas.drawImageRect(
-      image,
-      Rect.fromLTWH(0, 0, lowW, lowH),
-      Offset.zero & size,
-      _upscalePaint,
-    );
-    image.dispose();
+    // Low-res offscreen as a saveLayer with a matrix image filter instead of
+    // picture.toImageSync: the layer target comes from Impeller's render
+    // target cache, while toImageSync allocates three GPU textures on every
+    // call (flutter/flutter#193941). Same pixels: the shader still runs on a
+    // lowWidth x lowHeight grid and is bilinearly upscaled.
+    final upscale = Float64List(16)
+      ..[0] = size.width * devicePixelRatio / lowW
+      ..[5] = size.height * devicePixelRatio / lowH
+      ..[10] = 1
+      ..[15] = 1;
+    canvas
+      ..save()
+      // One unit == one physical pixel, so the shader's fragment coordinates
+      // still span 0..lowW / 0..lowH, exactly as the offscreen image's did.
+      ..scale(1 / devicePixelRatio)
+      ..saveLayer(
+        Rect.fromLTWH(0, 0, lowW, lowH),
+        _upscalePaint
+          ..imageFilter = ui.ImageFilter.matrix(upscale),
+      )
+      ..drawRect(Rect.fromLTWH(0, 0, lowW, lowH), _shaderPaint)
+      ..restore()
+      ..restore();
   }
 
   void _setAuroraUniforms(F32Array26 u, double t) {

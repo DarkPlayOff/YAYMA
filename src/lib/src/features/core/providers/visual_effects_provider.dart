@@ -1,13 +1,14 @@
 import 'package:signals_flutter/signals_flutter.dart';
 
 const double minVibeRenderScale = 0.25;
-const double maxVibeRenderScale = 0.50;
+const double maxVibeRenderScale = 0.75;
 
 /// Which background shader to show. Each value maps to
 /// `assets/shaders/vibe_<name>.frag` and to a `vibe_style` setting in Rust.
 enum VibeStyle {
   aurora('Сияние'),
-  wave('Волна');
+  wave('Волна'),
+  snow('Снег');
 
   const VibeStyle(this.label);
 

@@ -44,8 +44,10 @@ pub struct InitialSettingsDto {
     pub auto_hide_navbar: bool,
     pub close_to_tray: bool,
     pub vibe_animation_enabled: bool,
+    /// Vibe background render scale, 0.25..=0.75 of screen pixels.
     pub vibe_render_scale: f64,
-    /// Which background shader to show: "aurora" (Сияние) or "wave" (Волна).
+    /// Which background shader to show: "aurora" (Сияние), "wave" (Волна)
+    /// or "snow" (Снег).
     pub vibe_style: String,
     /// Crossfade toggle: on = fixed-length overlap, off = strict gapless.
     pub crossfade_enabled: bool,

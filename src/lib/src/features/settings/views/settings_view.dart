@@ -161,6 +161,7 @@ class _SettingsViewState extends State<SettingsView> {
   String _vibeStyleSubtitle(VibeStyle style) => switch (style) {
     VibeStyle.aurora => 'Северное сияние: мягкие полосы света в цветах обложки',
     VibeStyle.wave => 'Волна: пульсирующие пятна света в такт музыке',
+    VibeStyle.snow => 'Снег: падающие хлопья',
   };
 
   Future<void> _pickPath() async {
@@ -323,11 +324,11 @@ class _SettingsViewState extends State<SettingsView> {
                   for (final option in VibeStyle.values)
                     ButtonSegment(
                       value: option,
-                      icon: Icon(
-                        option == VibeStyle.aurora
-                            ? Icons.auto_awesome_rounded
-                            : Icons.graphic_eq_rounded,
-                      ),
+                      icon: Icon(switch (option) {
+                        VibeStyle.aurora => Icons.auto_awesome_rounded,
+                        VibeStyle.wave => Icons.graphic_eq_rounded,
+                        VibeStyle.snow => Icons.ac_unit_rounded,
+                      }),
                       label: isNarrow ? null : Text(option.label),
                     ),
                 ],
@@ -345,8 +346,7 @@ class _SettingsViewState extends State<SettingsView> {
                   ),
                 ),
                 onSelectionChanged: vibeVisibleSignal.value
-                    ? (selection) =>
-                          unawaited(_saveVibeStyle(selection.first))
+                    ? (selection) => unawaited(_saveVibeStyle(selection.first))
                     : null,
               ),
             );
@@ -368,7 +368,7 @@ class _SettingsViewState extends State<SettingsView> {
                   value: scale,
                   min: minVibeRenderScale,
                   max: maxVibeRenderScale,
-                  divisions: 5,
+                  divisions: 10,
                   label: '${(scale * 100).round()}%',
                   onChanged: vibeVisibleSignal.value
                       ? (value) {

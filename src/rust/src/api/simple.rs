@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 /// Background shader names accepted by [`set_vibe_style`]. Each maps to
 /// `assets/shaders/vibe_<name>.frag` on the Dart side.
-const VIBE_STYLES: [&str; 2] = ["aurora", "wave"];
+const VIBE_STYLES: [&str; 3] = ["aurora", "wave", "snow"];
 
 #[derive(Debug, Clone)]
 // `PlaybackState` is large, but events are sent one at a time through a channel
@@ -92,7 +92,7 @@ pub async fn get_initial_settings() -> InitialSettingsDto {
         vibe_animation_enabled: parse_setting(&settings, "vibe_animation_enabled").unwrap_or(true),
         vibe_render_scale: parse_setting::<f64>(&settings, "vibe_render_scale")
             .unwrap_or(0.50)
-            .clamp(0.25, 0.50),
+            .clamp(0.25, 0.75),
         vibe_style: parse_setting::<String>(&settings, "vibe_style")
             .filter(|s| VIBE_STYLES.contains(&s.as_str()))
             .unwrap_or_else(|| "aurora".to_string()),
@@ -264,7 +264,7 @@ pub async fn set_vibe_animation_enabled(ctx: &AppContext, enabled: bool) {
 }
 
 pub async fn set_vibe_render_scale(ctx: &AppContext, scale: f64) {
-    let scale = scale.clamp(0.25, 0.50);
+    let scale = scale.clamp(0.25, 0.75);
     let _ = ctx
         .core
         .db

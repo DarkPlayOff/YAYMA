@@ -61,3 +61,4 @@ flutter:
   shaders:
     - shaders/vibe_aurora.frag
     - shaders/vibe_wave.frag
+    - shaders/vibe_snow.frag
