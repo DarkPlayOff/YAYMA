@@ -5,9 +5,11 @@ FROM rust:1.100-slim-bookworm AS build
 # No TLS or C dependencies: the server speaks plain HTTP behind a reverse
 # proxy, so there is nothing to build with cmake and no headers to find.
 
+# The build context is the repo root on Suga (the dashboard's "Root directory"
+# does not change it), so every path here carries the crate's prefix.
 WORKDIR /src
-COPY Cargo.toml Cargo.lock ./
-COPY src ./src
+COPY rooms-backend/Cargo.toml rooms-backend/Cargo.lock ./
+COPY rooms-backend/src ./src
 RUN cargo build --release
 
 FROM debian:bookworm-slim

@@ -1,0 +1,9 @@
+# The repo root is the build context: Suga ignores "Root directory" when it
+# picks one. Only the rooms crate goes into the image; the rest is the Flutter
+# app, which is large and would never be copied.
+*
+!rooms-backend
+rooms-backend/target
+rooms-backend/*.mjs
+rooms-backend/README.md
+rooms-backend/Dockerfile

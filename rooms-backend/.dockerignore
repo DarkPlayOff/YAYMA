@@ -1,7 +1,0 @@
-# The build context is the crate directory; `target` alone is hundreds of
-# megabytes and is rebuilt inside the image anyway.
-target
-node_modules
-*.mjs
-README.md
-Dockerfile
