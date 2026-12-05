@@ -5,6 +5,7 @@ targets:
         generate_for:
           include:
             - lib/src/rust/api/models.dart
+            - lib/src/rust/api/rooms.dart
             - lib/src/rust/api/simple.dart
             - lib/src/models/**
           exclude:
@@ -15,6 +16,7 @@ targets:
         generate_for:
           include:
             - lib/src/rust/api/models.dart
+            - lib/src/rust/api/rooms.dart
             - lib/src/rust/api/simple.dart
             - lib/src/models/**
           exclude:

@@ -37,6 +37,9 @@ pub enum AudioMessage {
     /// a separate `Resume` message races the spawned playback task, which applies
     /// its own start-paused state afterwards and would pause it right back.
     RestoreTrack(Track, Duration, bool),
+    /// Puts a saved queue back after leaving a room: tracks, the index that
+    /// was playing, and its position/state.
+    RestoreQueue(Vector<Track>, usize, bool, Duration),
     LoadContext(PlaybackContext, Vector<Track>, usize),
     LoadTracks(Vec<Track>),
     QueueTrack(Track),

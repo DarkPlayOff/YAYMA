@@ -169,7 +169,8 @@ mod tests {
         // Seek into the steady middle: full gain, not a fade-in ramp.
         fx.seek(std::time::Duration::from_secs(50), 48000);
         assert_eq!(
-            fx.current_frame, 50 * 48000,
+            fx.current_frame,
+            50 * 48000,
             "seek must not zero the frame counter"
         );
         let mut l = [1.0f32; 1];

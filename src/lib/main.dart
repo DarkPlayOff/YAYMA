@@ -17,7 +17,6 @@ import 'package:yayma/src/features/core/services/global_hotkey_service.dart';
 import 'package:yayma/src/features/core/theme/app_theme.dart';
 import 'package:yayma/src/features/core/views/widgets/keyboard_focus.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 

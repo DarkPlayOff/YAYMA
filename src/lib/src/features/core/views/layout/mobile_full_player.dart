@@ -23,6 +23,8 @@ import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/playback/views/queue_panel.dart';
 import 'package:yayma/src/features/playback/views/wave_view.dart';
+import 'package:yayma/src/features/rooms/providers/room_provider.dart';
+import 'package:yayma/src/features/rooms/views/room_sheet.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
 final FlutterSignal<bool> mobileFullPlayerOpenSignal = signal(false);
@@ -1619,6 +1621,7 @@ class _FullPlayerControls extends StatelessWidget {
         final trackId = meta.id;
         final isLiked = isLikedSignal();
         final isDisliked = isDislikedSignal();
+        final roomLocked = !roomCanControlSignal();
         final cs = Theme.of(context).colorScheme;
         final onSurface = cs.onSurface;
         final onSurfaceVariant = cs.onSurfaceVariant;
@@ -1641,7 +1644,7 @@ class _FullPlayerControls extends StatelessWidget {
             IconButton(
               iconSize: 38,
               icon: Icon(Icons.skip_previous_rounded, color: onSurface),
-              onPressed: PlaybackController.prev,
+              onPressed: roomLocked ? null : PlaybackController.prev,
             ),
             MorphingPlayPauseButton(
               isPlaying: isPlaying,
@@ -1649,12 +1652,14 @@ class _FullPlayerControls extends StatelessWidget {
               size: 76,
               iconSize: 42,
               color: accent,
+              // A listener may pause locally and play to rejoin, so this
+              // button stays live in a room.
               onPressed: PlaybackController.togglePlay,
             ),
             IconButton(
               iconSize: 38,
               icon: Icon(Icons.skip_next_rounded, color: onSurface),
-              onPressed: PlaybackController.next,
+              onPressed: roomLocked ? null : PlaybackController.next,
             ),
             SizedBox(
               width: 48,
@@ -1715,6 +1720,14 @@ class _FullPlayerActions extends StatelessWidget {
               onPressed: isWaveActive ? null : PlaybackController.toggleShuffle,
             ),
             _FullPlayerWaveButton(accent: accent),
+            IconButton(
+              iconSize: 24,
+              icon: Icon(
+                Icons.people_alt_rounded,
+                color: roomActiveSignal() ? accent : onSurfaceVariant,
+              ),
+              onPressed: () => unawaited(showRoomSheet(context)),
+            ),
             IconButton(
               iconSize: 24,
               icon: Icon(Icons.queue_music_rounded, color: onSurfaceVariant),

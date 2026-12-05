@@ -99,6 +99,7 @@ pub async fn get_initial_settings() -> InitialSettingsDto {
         crossfade_enabled: parse_setting::<bool>(&settings, "crossfade_enabled").unwrap_or(true),
         ai_content_reduction: parse_setting::<bool>(&settings, "ai_content_reduction")
             .unwrap_or(false),
+        room_server: parse_setting::<String>(&settings, "room_server").unwrap_or_default(),
     }
 }
 
@@ -303,6 +304,22 @@ pub async fn set_crossfade(ctx: &AppContext, enabled: bool) {
     if let Err(e) = db.save_setting("crossfade_enabled", &enabled).await {
         tracing::error!(key = "crossfade_enabled", error = ?e, "save_setting_failed");
     }
+}
+
+/// Room server override. Empty resets to the address baked in at build time.
+/// Only `ws://` and `wss://` are accepted: a typo like `https://` would fail
+/// at connect time with a message that says nothing about the URL.
+pub async fn set_room_server(ctx: &AppContext, url: String) -> bool {
+    let url = url.trim().to_string();
+    if !url.is_empty() && !url.starts_with("ws://") && !url.starts_with("wss://") {
+        return false;
+    }
+    let mut db = ctx.core.db.lock().await;
+    if let Err(e) = db.save_setting("room_server", &url).await {
+        tracing::error!(key = "room_server", error = ?e, "save_setting_failed");
+        return false;
+    }
+    true
 }
 
 /// Enables or disables "Меньше ИИ" (fewer AI-generated tracks in the

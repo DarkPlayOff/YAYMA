@@ -21,6 +21,7 @@ import 'package:yayma/src/features/home/views/home_view.dart';
 import 'package:yayma/src/features/library/views/library_view.dart';
 import 'package:yayma/src/features/library/views/playlist_view.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
+import 'package:yayma/src/features/rooms/views/queue_request_banner.dart';
 import 'package:yayma/src/features/search/views/search_view.dart';
 import 'package:yayma/src/features/settings/views/settings_view.dart';
 
@@ -273,6 +274,14 @@ class _AppLayoutState extends State<AppLayout>
                     )
                     .toList(),
               ),
+            ),
+            // Queue edits from room listeners, answered without opening the
+            // queue panel.
+            const Positioned(
+              top: 8,
+              left: 0,
+              right: 0,
+              child: RoomQueueRequestBanner(),
             ),
             Positioned(
               left: 0,

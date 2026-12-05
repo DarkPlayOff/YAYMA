@@ -17,6 +17,7 @@ import 'package:yayma/src/features/core/views/widgets/track_context_sheet.dart';
 import 'package:yayma/src/features/core/views/widgets/track_details_dialog.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
+import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/rust/api/content.dart' as rust;
 import 'package:yayma/src/rust/api/library.dart' as rust_library;
 import 'package:yayma/src/rust/api/models.dart';
@@ -168,6 +169,12 @@ class TrackContextActions {
             icon: Icons.playlist_add_rounded,
           ),
         ],
+        if (roomActiveSignal())
+          const TrackSheetAction(
+            value: 'room_queue',
+            label: 'В очередь комнаты',
+            icon: Icons.group_rounded,
+          ),
         TrackSheetAction(
           value: 'dislike',
           label: initialDisliked ? 'Убрать дизлайк' : 'Не нравится',
@@ -235,6 +242,8 @@ class TrackContextActions {
         await PlaybackController.playTrackNextInQueue(trackId);
       case 'add_last':
         await PlaybackController.addTrackToQueue(trackId);
+      case 'room_queue':
+        await addTrackIdToRoomQueue(trackId);
       case 'like':
         await PlaybackController.toggleLike(trackId: trackId);
       case 'dislike':

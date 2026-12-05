@@ -15,6 +15,7 @@ import 'package:yayma/src/features/playback/providers/audio_focus_manager.dart';
 import 'package:yayma/src/features/playback/providers/audio_handler.dart';
 import 'package:yayma/src/features/playback/providers/lyrics_provider.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
+import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/features/search/providers/search_provider.dart';
 import 'package:yayma/src/features/settings/services/update_service.dart';
 import 'package:yayma/src/rust/api/auth.dart';
@@ -54,6 +55,7 @@ class AppInit {
         vibeStyleSignal.value = VibeStyle.fromName(settings.vibeStyle);
         crossfadeEnabledSignal.value = settings.crossfadeEnabled;
         aiContentReductionSignal.value = settings.aiContentReduction;
+        roomServerSignal.value = settings.roomServer;
       } on Object catch (e) {
         // Defaults are fine, but the failure should be visible in the log.
         appLog(AppLogLevel.warn, 'initial settings load failed: $e');
@@ -111,6 +113,7 @@ class AppInit {
       // Initialize playback locally before showing UI
       await initPlayback();
       if (epoch != _authEpoch) return;
+      await initRooms();
 
       // Fetch network-dependent data in the background
       unawaited(_loadAccountInfo(context, epoch));
@@ -163,6 +166,7 @@ class AppInit {
 
       await initPlayback();
       if (epoch != _authEpoch) return;
+      await initRooms();
 
       unawaited(_loadAccountInfo(context, epoch));
       unawaited(_syncAiContentReduction(context, epoch));
@@ -194,6 +198,7 @@ class AppInit {
 
     await step(PlaybackController.stop);
     await step(disposePlayback);
+    await step(disposeRooms);
     await step(disposeLibrary);
     await step(() async => clearLyricsCache());
     await step(disposeSearch);

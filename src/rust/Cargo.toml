@@ -23,8 +23,6 @@ reqwest = { version = "0.13.5", default-features = false, features = [
 
 # Audio
 symphonia = { version = "0.5.5", default-features = false}
-# `symphonia-wav` exists only so the seek tests can build a WAV fixture in
-# memory; the app never streams WAV (SUPPORTED_TRACK_EXTS has no entry).
 rodio = { version = "0.23.0", default-features = false, features = [
   "playback",
   "symphonia-flac",
@@ -32,7 +30,6 @@ rodio = { version = "0.23.0", default-features = false, features = [
   "symphonia-mp3",
   "symphonia-isomp4",
   "symphonia-simd",
-  "symphonia-wav",
   "symphonia-pcm",
   "tracing",
   "crossbeam-channel",
@@ -68,6 +65,10 @@ lofty = "0.25.1"
 bytes = "1.12.1"
 regex = "1.13.1"
 quick-xml = "0.42.0"
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
+  "connect",
+  "rustls-tls-webpki-roots",
+] }
 [target.'cfg(not(target_os = "android"))'.dependencies]
 discord-rich-presence = "1.1.0"
 wayclip-global-hotkey = "0.7"
@@ -105,6 +106,11 @@ cpal = { version = "0.18.2", features = ["pulseaudio"] }
 rustls-platform-verifier = { version = "0.7.1", features = ["jni"] }
 jni = "0.22"
 ndk-context = "0.1.1"
+
+[dev-dependencies]
+rodio = { version = "0.23.0", default-features = false, features = [
+  "symphonia-wav",
+] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

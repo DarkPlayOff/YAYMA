@@ -15,10 +15,12 @@ import 'package:yayma/src/features/core/theme/app_theme.dart';
 import 'package:yayma/src/features/core/theme/cover_palette.dart';
 import 'package:yayma/src/features/core/utils/track_ids.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
+import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/rust/api/audio_fx.dart' as rust;
 import 'package:yayma/src/rust/api/library.dart' as rust;
 import 'package:yayma/src/rust/api/models.dart';
 import 'package:yayma/src/rust/api/playback.dart' as rust;
+import 'package:yayma/src/rust/api/rooms.dart' as rust;
 import 'package:yayma/src/rust/api/simple.dart' as rust;
 import 'package:yayma/src/rust/lib.dart';
 
@@ -211,6 +213,7 @@ final List<EffectCleanup> _playbackEffects = [
   _bufferingDelayEffect,
   _stablePlayingEffect,
   _lyricsOverlayResetEffect,
+  _roomLocalPauseResetEffect,
   _wifiLockEffect,
 ];
 
@@ -447,23 +450,20 @@ final FlutterComputed<int> queueRevisionSignal = computed(
 /// resolved in Rust under the real repeat policy. One call covers both the
 /// window and the hints, so they refresh together and cannot drift.
 final FutureSignal<QueueNeighborhoodDto> queueNeighborhoodSignal =
-    computedAsync(
-      () async {
-        final ctx = appContextSignal();
-        final queueCount = queueCountSignal();
-        queueIndexSignal();
-        repeatModeSignal();
-        // Refetch when the queue itself changes, including a same-length swap
-        // (album A → album B) and a shuffle that reorders the same tracks.
-        final _ = queueRevisionSignal();
-        if (ctx == null || queueCount == 0) {
-          return const QueueNeighborhoodDto(tracks: []);
-        }
+    computedAsync(() async {
+      final ctx = appContextSignal();
+      final queueCount = queueCountSignal();
+      queueIndexSignal();
+      repeatModeSignal();
+      // Refetch when the queue itself changes, including a same-length swap
+      // (album A → album B) and a shuffle that reorders the same tracks.
+      final _ = queueRevisionSignal();
+      if (ctx == null || queueCount == 0) {
+        return const QueueNeighborhoodDto(tracks: []);
+      }
 
-        return await rust.queueNeighborhood(ctx: ctx);
-      },
-      options: const AsyncSignalOptions(name: 'queueNeighborhoodSignal'),
-    );
+      return await rust.queueNeighborhood(ctx: ctx);
+    }, options: const AsyncSignalOptions(name: 'queueNeighborhoodSignal'));
 
 /// Tracks around the playhead, for optimistic like inserts.
 final FlutterComputed<List<SimpleTrackDto>> queueTracksSignal = computed(
@@ -635,43 +635,124 @@ Future<void> refreshAudioEffects() async {
   audioEffectsSignal.value = await rust.getAudioEffects(ctx: ctx);
 }
 
+// A stale "paused by me" must not survive into the next room.
+final EffectCleanup _roomLocalPauseResetEffect = effect(() {
+  if (roomSessionSignal.value?.role != 'listener') {
+    PlaybackController._localRoomPause = false;
+  }
+});
+
 // Global playback control methods
 class PlaybackController {
-  static Future<void> playTrack(String trackId) =>
-      runRustAction((ctx) => rust.playTrack(ctx: ctx, trackId: trackId));
-  static Future<void> playLikedTrack(String trackId) =>
-      runRustAction((ctx) => rust.playLikedTrack(ctx: ctx, trackId: trackId));
-  static Future<void> playAlbumTrack(int albumId, String trackId) =>
-      runRustAction(
-        (ctx) =>
-            rust.playAlbumTrack(ctx: ctx, albumId: albumId, trackId: trackId),
-      );
-  static Future<void> playPlaylistTrack(String uid, int kind, String trackId) =>
-      runRustAction(
-        (ctx) => rust.playPlaylistTrack(
-          ctx: ctx,
-          uid: uid,
-          kind: kind,
-          trackId: trackId,
-        ),
-      );
-  static Future<void> playPlaylist(String uid, int kind) =>
-      runRustAction((ctx) => rust.playPlaylist(ctx: ctx, uid: uid, kind: kind));
+  /// Listeners follow the room, so next/previous/seek are refused up front:
+  /// the next snapshot would undo them (drift correction is the backstop for
+  /// media keys, which bypass this layer). Pause is allowed.
+  static bool get _roomLocked => roomSessionSignal.value?.role == 'listener';
+
+  static bool _blockedByRoom() {
+    if (!_roomLocked) return false;
+    showAppWarning('В комнате воспроизведением управляет ведущий');
+    return true;
+  }
+
+  /// True while the listener paused on purpose, unlike a system interruption:
+  /// a call ending must not resume their music, only play does.
+  static bool _localRoomPause = false;
+
+  /// Play after a pause (system or this device's own) rejoins the room.
+  /// Returns true when the action was consumed.
+  static bool _rejoinRoomIfPaused() {
+    if (!_roomLocked || !roomFollowPausedSignal.peek()) return false;
+    _localRoomPause = false;
+    roomFollowPausedSignal.value = false;
+    unawaited(rust.roomSetFollowPaused(paused: false));
+    if (roomStateSignal.value?.playing == false) {
+      showAppWarning('В комнате сейчас пауза');
+    }
+    return true;
+  }
+
+  static Future<void> playTrack(String trackId) {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction((ctx) => rust.playTrack(ctx: ctx, trackId: trackId));
+  }
+
+  static Future<void> playLikedTrack(String trackId) {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction(
+      (ctx) => rust.playLikedTrack(ctx: ctx, trackId: trackId),
+    );
+  }
+
+  static Future<void> playAlbumTrack(int albumId, String trackId) {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction(
+      (ctx) =>
+          rust.playAlbumTrack(ctx: ctx, albumId: albumId, trackId: trackId),
+    );
+  }
+
+  static Future<void> playPlaylistTrack(String uid, int kind, String trackId) {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction(
+      (ctx) => rust.playPlaylistTrack(
+        ctx: ctx,
+        uid: uid,
+        kind: kind,
+        trackId: trackId,
+      ),
+    );
+  }
+
+  static Future<void> playPlaylist(String uid, int kind) {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction(
+      (ctx) => rust.playPlaylist(ctx: ctx, uid: uid, kind: kind),
+    );
+  }
+
   static Future<void> togglePlay() {
+    if (_rejoinRoomIfPaused()) return Future.value();
     // Decide from what the button shows, not from Rust's momentary flag: while
     // a track is being swapped Rust reports isPlaying=false, so a plain toggle
     // would resume instead of pausing the track the user is looking at.
     if (stablePlayingSignal.peek()) return pause();
+    if (_blockedByRoom()) return Future.value();
     _userPausePending = false;
     return runRustAction((ctx) => rust.play(ctx: ctx));
   }
 
   static Future<void> play() {
+    if (_rejoinRoomIfPaused()) return Future.value();
+    if (_blockedByRoom()) return Future.value();
+    return _playNow();
+  }
+
+  static Future<void> pause() {
+    // A listener may pause: the room keeps playing, this device does not.
+    // Following is suspended until play, which rejoins at the host position.
+    if (_roomLocked) {
+      if (!stablePlayingSignal.peek()) return Future.value();
+      return _pauseInRoom();
+    }
+    return _pauseNow();
+  }
+
+  /// Pauses this device without leaving the room. Following is suspended so
+  /// the 1 s sync cannot resume it.
+  static Future<void> _pauseInRoom() async {
+    _localRoomPause = true;
+    roomFollowPausedSignal.value = true;
+    await rust.roomSetFollowPaused(paused: true);
+    await _pauseNow();
+  }
+
+  static Future<void> _playNow() {
     _userPausePending = false;
     return runRustAction((ctx) => rust.play(ctx: ctx));
   }
 
-  static Future<void> pause() {
+  static Future<void> _pauseNow() {
     final wasPlaying = stablePlayingSignal.peek();
     if (wasPlaying) _userPausePending = true;
     return runRustAction((ctx) => rust.pause(ctx: ctx)).then((ok) {
@@ -679,20 +760,69 @@ class PlaybackController {
     });
   }
 
-  static Future<void> next() => runRustAction((ctx) => rust.playNext(ctx: ctx));
-  static Future<void> prev() => runRustAction((ctx) => rust.playPrev(ctx: ctx));
+  /// A system interruption (call, focus loss, unplugged headphones) must pause
+  /// even a room listener. Room following is suspended first, otherwise the
+  /// 1 s sync would resume over the interruption.
+  static Future<void> pauseForSystem() async {
+    // The listener already paused on purpose; a call must not change that.
+    if (_localRoomPause) return;
+    if (_roomLocked) {
+      await rust.roomSetFollowPaused(paused: true);
+      roomFollowPausedSignal.value = true;
+      // Even with the playing flag false, a room-driven load may be in
+      // flight; Pause makes it land paused instead of starting mid-call.
+      await _pauseNow();
+      return;
+    }
+    if (!isPlayingSignal.peek()) return;
+    await _pauseNow();
+  }
+
+  /// Ends an interruption that paused playback: a listener only resumes when
+  /// the room is playing (the next sync tick), other devices resume locally.
+  static Future<void> resumeForSystem() async {
+    if (_roomLocked) {
+      if (_localRoomPause) return;
+      await rust.roomSetFollowPaused(paused: false);
+      roomFollowPausedSignal.value = false;
+      return;
+    }
+    await _playNow();
+  }
+
+  /// Ends an interruption that did not pause playback, so a listener is not
+  /// left out of sync when the room later starts.
+  static Future<void> releaseSystemPause() async {
+    if (!_roomLocked || _localRoomPause) return;
+    await rust.roomSetFollowPaused(paused: false);
+    roomFollowPausedSignal.value = false;
+  }
+
+  static Future<void> next() {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction((ctx) => rust.playNext(ctx: ctx));
+  }
+
+  static Future<void> prev() {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction((ctx) => rust.playPrev(ctx: ctx));
+  }
 
   /// Always moves to the previous queue track, unlike [prev] which restarts
   /// the current track once it has been playing for a while.
-  static Future<void> previousTrack() =>
-      runRustAction((ctx) => rust.playPreviousTrack(ctx: ctx));
+  static Future<void> previousTrack() {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction((ctx) => rust.playPreviousTrack(ctx: ctx));
+  }
 
   /// Jumps straight to the queue track at absolute [index]. No optimistic
   /// updates: Rust emits PlaybackStateChanged, which refreshes
   /// [playerStateSignal] and (via the queueRevision bump)
   /// [queueNeighborhoodSignal].
-  static Future<void> jumpToQueueIndex(int index) =>
-      runRustAction((ctx) => rust.queueJumpTo(ctx: ctx, index: index));
+  static Future<void> jumpToQueueIndex(int index) {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction((ctx) => rust.queueJumpTo(ctx: ctx, index: index));
+  }
 
   /// Removes the queue track at absolute [index]. The queue list refetches
   /// itself through the queueRevision bump in the emitted state.
@@ -767,20 +897,25 @@ class PlaybackController {
   static Future<void> toggleDislike({required String trackId}) =>
       runRustAction((ctx) => rust.toggleDislike(ctx: ctx, trackId: trackId));
 
-  static Future<void> startTrackWave(String trackId, [String? title]) =>
-      runRustAction(
-        (ctx) => rust.startWave(
-          ctx: ctx,
-          seeds: [
-            if (title != null) 'track:$trackId:$title' else 'track:$trackId',
-          ],
-        ),
-      );
+  static Future<void> startTrackWave(String trackId, [String? title]) {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction(
+      (ctx) => rust.startWave(
+        ctx: ctx,
+        seeds: [
+          if (title != null) 'track:$trackId:$title' else 'track:$trackId',
+        ],
+      ),
+    );
+  }
+
   static Future<void> changeVolume(int volume) =>
       runRustAction((ctx) => rust.setVolume(ctx: ctx, volume: volume));
   static Future<void> changeTransientVolumeGain(int gain) =>
       runRustAction((ctx) => rust.setTransientVolumeGain(ctx: ctx, gain: gain));
+
   static Future<void> seekTo(Duration duration) {
+    if (_blockedByRoom()) return Future.value();
     // Optimistic update so the timeline stays at the new position even while
     // paused (progress events only tick during playback, and the seek echo
     // from Rust may take a moment to arrive).

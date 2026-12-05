@@ -40,6 +40,7 @@ impl SmtcManager {
             crate::storage::cache::HttpCache,
         >,
         current_track_id: crate::util::reactive::Signal<Option<String>>,
+        is_playing: crate::util::reactive::Signal<bool>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         #[cfg(target_os = "windows")]
         // SAFETY: pure Win32 call taking a static NUL-terminated wide string.
@@ -68,11 +69,22 @@ impl SmtcManager {
         let cmd_tx_clone = cmd_tx.clone();
         controls
             .attach(move |event| match event {
+                // Media keys bypass the Dart UI entirely: they arrive here and
+                // go straight to the audio actor. Tell the room first, or its
+                // 1 s sync would resume over the user's pause.
                 MediaControlEvent::Play => {
+                    crate::rooms::set_follow_paused(false);
                     let _ = cmd_tx_clone.send(AudioMessage::Resume);
                 }
                 MediaControlEvent::Pause => {
+                    crate::rooms::set_follow_paused(true);
                     let _ = cmd_tx_clone.send(AudioMessage::Pause);
+                }
+                MediaControlEvent::Toggle => {
+                    // One media key, two directions: pick by what is playing.
+                    let pausing = is_playing.get();
+                    crate::rooms::set_follow_paused(pausing);
+                    let _ = cmd_tx_clone.send(AudioMessage::PlayPause);
                 }
                 MediaControlEvent::Next => {
                     let _ = cmd_tx_clone.send(AudioMessage::Next);
@@ -84,8 +96,7 @@ impl SmtcManager {
                     let _ = cmd_tx_clone.send(AudioMessage::Stop);
                 }
                 MediaControlEvent::SetPosition(pos) => {
-                    let _ =
-                        cmd_tx_clone.send(AudioMessage::Seek(pos.0, current_track_id.get()));
+                    let _ = cmd_tx_clone.send(AudioMessage::Seek(pos.0, current_track_id.get()));
                 }
                 _ => {}
             })

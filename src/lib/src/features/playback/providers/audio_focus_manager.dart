@@ -133,12 +133,16 @@ class AudioFocusManager {
             }
             _transientPauseActive = true;
             _resumeAfterTransient = isPlayingSignal.value;
-            if (_resumeAfterTransient) await PlaybackController.pause();
+            await PlaybackController.pauseForSystem();
           } else if (_transientPauseActive) {
             _transientPauseActive = false;
             final shouldResume = _resumeAfterTransient;
             _resumeAfterTransient = false;
-            if (shouldResume) await PlaybackController.play();
+            if (shouldResume) {
+              await PlaybackController.resumeForSystem();
+            } else {
+              await PlaybackController.releaseSystemPause();
+            }
           }
         case AudioInterruptionType.unknown:
           // Android sends this for permanent focus loss and abandons focus.
@@ -150,7 +154,7 @@ class AudioFocusManager {
               _ducked = false;
               await _fadeGainTo(100);
             }
-            if (isPlayingSignal.value) await PlaybackController.pause();
+            await PlaybackController.pauseForSystem();
           }
       }
     } on Object catch (e, st) {
@@ -166,7 +170,7 @@ class AudioFocusManager {
         _ducked = false;
         await _fadeGainTo(100);
       }
-      if (isPlayingSignal.value) await PlaybackController.pause();
+      await PlaybackController.pauseForSystem();
     } on Object catch (e, st) {
       appLog(AppLogLevel.warn, 'audio becoming-noisy handling failed: $e $st');
     }
@@ -197,7 +201,7 @@ class AudioFocusManager {
         if (_sessionActive) return;
         final granted = await session.setActive(true);
         _sessionActive = granted;
-        if (!granted) await PlaybackController.pause();
+        if (!granted) await PlaybackController.pauseForSystem();
       } else {
         // Keep the session active during transient interruption so the
         // matching focus-gain callback can arrive.

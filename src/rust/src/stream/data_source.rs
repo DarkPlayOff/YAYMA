@@ -160,13 +160,13 @@ impl StreamingDataSource {
             (8 * 1024 * 1024, 256 * 1024, 1024 * 1024)
         };
 
-        let initial_data = tokio::time::timeout(
-            range_body_timeout(initial_size as u64),
-            resp.bytes(),
-        )
-        .await
-        .map_err(|_| StreamSourceError::Other("initial stream range body timed out".into()))?
-        .map_err(|e| StreamSourceError::Other(e.into()))?;
+        let initial_data =
+            tokio::time::timeout(range_body_timeout(initial_size as u64), resp.bytes())
+                .await
+                .map_err(|_| {
+                    StreamSourceError::Other("initial stream range body timed out".into())
+                })?
+                .map_err(|e| StreamSourceError::Other(e.into()))?;
         let initial_data_len = initial_data.len();
 
         let buffer = Arc::new(Mutex::new(BufferState::new(
@@ -343,11 +343,11 @@ impl StreamingDataSource {
         // The outer cap covers all retry attempts of one fetch; scaled with
         // the body size so it never fires before a single slow attempt could
         // have finished on its own.
-        let budget = range_body_timeout(end.saturating_sub(start)).saturating_mul(MAX_RANGE_RETRIES as u32);
-        Box::pin(tokio::time::timeout(
-            budget,
-            async move { Self::fetch_range_async(&client, &urls, start, end).await },
-        ))
+        let budget =
+            range_body_timeout(end.saturating_sub(start)).saturating_mul(MAX_RANGE_RETRIES as u32);
+        Box::pin(tokio::time::timeout(budget, async move {
+            Self::fetch_range_async(&client, &urls, start, end).await
+        }))
     }
 
     async fn fetch_range_response(

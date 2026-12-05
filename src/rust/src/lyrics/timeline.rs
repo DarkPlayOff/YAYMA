@@ -39,7 +39,9 @@ pub fn build_timeline(
     while let Some(line) = lines.next() {
         let start_ms = line.start_ms;
         let is_last = lines.peek().is_none();
-        let next_start = lines.peek().map_or(start_ms + LAST_LINE_MS, |next| next.start_ms);
+        let next_start = lines
+            .peek()
+            .map_or(start_ms + LAST_LINE_MS, |next| next.start_ms);
         let duration = next_start - start_ms;
 
         // The last line only carries its text; any trailing silence is the

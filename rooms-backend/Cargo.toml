@@ -1,0 +1,32 @@
+[package]
+name = "yayma-room-server"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = [
+  "http1",
+  "tokio",
+  "ws",
+] }
+futures-util = { version = "0.3.34", default-features = false, features = [
+  "std",
+  "sink",
+] }
+rand = "0.10.4"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = [
+  "env-filter",
+  "fmt",
+  "ansi",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

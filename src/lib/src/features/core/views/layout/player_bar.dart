@@ -15,6 +15,8 @@ import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/playback/views/queue_panel.dart';
+import 'package:yayma/src/features/rooms/providers/room_provider.dart';
+import 'package:yayma/src/features/rooms/views/room_sheet.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
 class PlayerBar extends StatelessWidget {
@@ -267,6 +269,8 @@ class _PlayerControls extends StatelessWidget {
         final onSurfaceVariant = Theme.of(context).colorScheme.onSurfaceVariant;
         // The rotor session owns the wave queue: shuffle/repeat are disabled.
         final isWaveActive = isWaveActiveSignal();
+        final inRoom = roomActiveSignal();
+        final roomLocked = !roomCanControlSignal();
 
         var repeatIcon = Icons.repeat;
         if (repeatMode == RepeatModeDto.single) {
@@ -322,20 +326,22 @@ class _PlayerControls extends StatelessWidget {
                             ? PlaybackController.toggleDislike(trackId: trackId)
                             : null,
                       ),
-                      const IconButton(
-                        icon: Icon(Icons.skip_previous_rounded, size: 28),
-                        onPressed: PlaybackController.prev,
+                      IconButton(
+                        icon: const Icon(Icons.skip_previous_rounded, size: 28),
+                        onPressed: roomLocked ? null : PlaybackController.prev,
                       ),
                       MorphingPlayPauseButton(
                         isPlaying: isPlaying,
                         isBuffering: showBuffering,
                         size: 48,
                         color: accentColorSignal.value,
+                        // A listener may pause locally and play to rejoin, so
+                        // this button stays live in a room.
                         onPressed: PlaybackController.togglePlay,
                       ),
-                      const IconButton(
-                        icon: Icon(Icons.skip_next_rounded, size: 28),
-                        onPressed: PlaybackController.next,
+                      IconButton(
+                        icon: const Icon(Icons.skip_next_rounded, size: 28),
+                        onPressed: roomLocked ? null : PlaybackController.next,
                       ),
                       AnimatedLikeButton(
                         isLiked: isLiked,
@@ -359,6 +365,15 @@ class _PlayerControls extends StatelessWidget {
                         onPressed: isWaveActive
                             ? null
                             : PlaybackController.toggleRepeat,
+                      ),
+                      IconButton(
+                        tooltip: 'Комната',
+                        icon: Icon(
+                          Icons.people_alt_rounded,
+                          size: 20,
+                          color: inRoom ? accentColor : onSurfaceVariant,
+                        ),
+                        onPressed: () => unawaited(showRoomSheet(context)),
                       ),
                       IconButton(
                         icon: Icon(

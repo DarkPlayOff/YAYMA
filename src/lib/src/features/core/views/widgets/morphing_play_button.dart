@@ -138,7 +138,7 @@ class MorphingPlayPauseButton extends StatefulWidget {
   final double size;
   final double iconSize;
   final Color color;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   const MorphingPlayPauseButton({
     required this.isPlaying,
@@ -207,9 +207,11 @@ class _MorphingPlayPauseButtonState extends State<MorphingPlayPauseButton>
   }
 
   void _handlePress() {
+    final onPressed = widget.onPressed;
+    if (onPressed == null) return;
     playButtonShapeIndex.value =
         (playButtonShapeIndex.value + 1) % playButtonShapes.length;
-    widget.onPressed();
+    onPressed();
   }
 
   @override
@@ -247,7 +249,9 @@ class _MorphingPlayPauseButtonState extends State<MorphingPlayPauseButton>
       button: true,
       label: widget.isPlaying ? 'Пауза' : 'Воспроизвести',
       child: MouseRegion(
-        cursor: SystemMouseCursors.click,
+        cursor: widget.onPressed == null
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.click,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: _handlePress,

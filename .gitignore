@@ -56,6 +56,8 @@ src/lib/src/rust/api/simple.dart
 *.freezed.dart
 
 # Others
+server/target/
+server/node_modules/
 src/windows/flutter/ephemeral/
 src/android/gradlew.bat
 src/android/app/src/main/java/io/flutter/plugins/
@@ -77,3 +79,5 @@ src/lib/src/rust/app/context.dart
 src/lib/src/rust/audio/signals.dart
 src/lib/src/rust/lib.dart
 context/
+rooms-backend/target/
+rooms-backend/node_modules/

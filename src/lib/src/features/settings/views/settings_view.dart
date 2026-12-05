@@ -22,7 +22,9 @@ import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
+import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/features/settings/views/lyrics_providers_dialog.dart';
+import 'package:yayma/src/features/settings/views/room_server_dialog.dart';
 import 'package:yayma/src/rust/api/content.dart' as rust;
 import 'package:yayma/src/rust/api/simple.dart' as simple;
 
@@ -244,6 +246,8 @@ class _SettingsViewState extends State<SettingsView> {
                   ..._buildDownloadsAndEffects(isNarrow),
                   const SizedBox(height: 32),
                   ..._buildPlayback(),
+                  const SizedBox(height: 32),
+                  ..._buildRoom(context),
                   if (context.isDesktop) ...[
                     const SizedBox(height: 32),
                     ..._buildDesktopAppearance(),
@@ -384,6 +388,29 @@ class _SettingsViewState extends State<SettingsView> {
         ),
         const SizedBox(height: 8),
       ],
+    ];
+  }
+
+  List<Widget> _buildRoom(BuildContext context) {
+    return [
+      const _SectionTitle(title: 'Комнаты'),
+      const SizedBox(height: 20),
+      SignalBuilder(
+        builder: (context) {
+          final override = roomServerSignal.value.trim();
+          final server = override.isNotEmpty ? override : roomServerUrl;
+          return _SettingItem(
+            title: 'Сервер комнат',
+            subtitle: server.isEmpty
+                ? 'Не задан'
+                : (override.isNotEmpty
+                      ? '$server (свой)'
+                      : '$server (по умолчанию)'),
+            icon: Icons.dns_rounded,
+            onTap: () => RoomServerDialog.show(context),
+          );
+        },
+      ),
     ];
   }
 

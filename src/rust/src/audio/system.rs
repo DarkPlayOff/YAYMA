@@ -177,6 +177,7 @@ impl AudioSystem {
                 smtc_cmd_tx,
                 _http_cache.clone(),
                 signals.current_track_id.clone(),
+                signals.is_playing.clone(),
             )?));
             (smtc, smtc_cmd_rx)
         };
@@ -557,9 +558,26 @@ impl AudioSystem {
         start_paused: bool,
         position: Duration,
     ) {
+        self.load_queue_at(tracks, 0, start_paused, position).await
+    }
+
+    /// Like [`Self::load_standalone`] but starts at `index`, which restoring a
+    /// pre-room queue needs: the saved track is rarely the first one.
+    async fn load_queue_at(
+        &mut self,
+        tracks: im::Vector<Track>,
+        index: usize,
+        start_paused: bool,
+        position: Duration,
+    ) {
+        let index = index.min(tracks.len().saturating_sub(1));
         if let Some(track) = self
             .queue
-            .load(crate::audio::queue::PlaybackContext::Standalone, tracks, 0)
+            .load(
+                crate::audio::queue::PlaybackContext::Standalone,
+                tracks,
+                index,
+            )
             .await
         {
             self.controller
@@ -722,6 +740,10 @@ impl AudioSystem {
                 self.begin_context_change();
                 self.load_standalone(im::Vector::from(vec![track]), false, Duration::ZERO)
                     .await
+            }
+            AudioMessage::RestoreQueue(tracks, index, was_playing, pos) => {
+                self.begin_context_change();
+                self.load_queue_at(tracks, index, !was_playing, pos).await
             }
             AudioMessage::RestoreTrack(track, pos, was_playing) => {
                 self.begin_context_change();
@@ -926,7 +948,11 @@ impl AudioSystem {
                 // success: recreate_engine leaves the old stream running
                 // when the new device cannot open, and the settings UI
                 // must not show a device the engine is not using.
-                if let Err(e) = self.controller.recreate_engine(device_name.as_deref()).await {
+                if let Err(e) = self
+                    .controller
+                    .recreate_engine(device_name.as_deref())
+                    .await
+                {
                     tracing::error!(error = %e, "audio_device_switch_failed");
                     (self.error_sink)(format!("Failed to switch audio device: {e}"));
                     // recreate_engine already stopped the old players (to wake

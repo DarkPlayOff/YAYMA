@@ -56,8 +56,7 @@ impl ShuffleState {
             self.is_active = true;
             (Vector::from(new_queue_vec), 0)
         } else {
-            let mut combined: Vec<(Track, usize)> =
-                queue_vec.into_iter().zip(indices).collect();
+            let mut combined: Vec<(Track, usize)> = queue_vec.into_iter().zip(indices).collect();
             fastrand::shuffle(&mut combined);
 
             let (new_queue_vec, new_indices): (Vec<_>, Vec<_>) = combined.into_iter().unzip();
@@ -93,7 +92,11 @@ impl ShuffleState {
         let Some(original) = self.original_queue.as_mut() else {
             return;
         };
-        let source_at = if at == 0 { 0 } else { self.index_map[at - 1] + 1 };
+        let source_at = if at == 0 {
+            0
+        } else {
+            self.index_map[at - 1] + 1
+        };
         for entry in &mut self.index_map {
             if *entry >= source_at {
                 *entry += 1;

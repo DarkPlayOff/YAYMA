@@ -53,6 +53,9 @@ pub struct InitialSettingsDto {
     pub crossfade_enabled: bool,
     /// "Меньше ИИ": fewer AI-generated tracks in the recommendations.
     pub ai_content_reduction: bool,
+    /// Room server override, e.g. `wss://host/ws`. Empty means "use the
+    /// address baked in at build time".
+    pub room_server: String,
 }
 
 impl Default for InitialSettingsDto {
@@ -66,6 +69,7 @@ impl Default for InitialSettingsDto {
             vibe_style: "aurora".to_string(),
             crossfade_enabled: true,
             ai_content_reduction: false,
+            room_server: String::new(),
         }
     }
 }

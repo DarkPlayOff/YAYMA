@@ -12,7 +12,9 @@ import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
+import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust/api/rooms.dart';
 
 /// Opens the "Очередь воспроизведения" panel. Follows the app-wide overlay
 /// split (see AudioSettingsDialog): a drag-sheet on Android, a dialog on
@@ -95,7 +97,15 @@ class _QueuePanelState extends State<QueuePanel> {
     return SignalBuilder(
       builder: (context) {
         final cs = Theme.of(context).colorScheme;
-        final queueState = queueWindowSignal();
+        // In a room the queue is the host's: listeners render the published
+        // window read-only, and an edit becomes a request. The host keeps
+        // editing its own local queue, which it then publishes.
+        final inRoom = roomActiveSignal();
+        final isHost = roomCanControlSignal();
+        final roomQueue = roomQueueSignal();
+        final listenerView = inRoom && !isHost;
+
+        final queueState = listenerView ? null : queueWindowSignal();
         // Narrow signals only: subscribing to the whole playerStateSignal
         // would rebuild this O(n) list on every volume/pause tick.
         final currentTrack = currentTrackSignal();
@@ -103,16 +113,29 @@ class _QueuePanelState extends State<QueuePanel> {
 
         // Data branch first: a background refresh keeps the old value, and
         // matching on isLoading first would blank the panel on every refetch.
-        final fetched = queueState.hasValue
+        final fetched = listenerView
+            ? _roomTracks(roomQueue)
+            : queueState!.hasValue
             ? (queueState.value ?? const <SimpleTrackDto>[])
             : const <SimpleTrackDto>[];
-        final queueIndex = queueIndexSignal();
-        final queueCount = queueCountSignal();
-        final upcomingCount = queueCount - queueIndex - 1;
+        final queueIndex = listenerView
+            ? (roomQueue?.index ?? 0)
+            : queueIndexSignal();
+        final queueCount = listenerView
+            ? (roomQueue?.total ?? 0)
+            : queueCountSignal();
+        // The shared view is the window itself: everything in it is ahead of
+        // the current track. Computing from `total` would claim the whole
+        // host playlist is on screen.
+        final upcomingCount = listenerView
+            ? (roomQueue?.items.length ?? 0)
+            : queueCount - queueIndex - 1;
         // Already-played rows carry their absolute start index; the count is
         // clamped to the playhead so a stale window (kept while a move
         // refetches) never duplicates the current/upcoming rows.
-        final playedWindow = queuePlayedWindowSignal().value;
+        final playedWindow = listenerView
+            ? null
+            : queuePlayedWindowSignal().value;
         final playedTracks = playedWindow?.tracks ?? const <SimpleTrackDto>[];
         final playedStart = playedWindow?.start ?? 0;
         final playedCount = (queueIndex - playedStart).clamp(
@@ -122,13 +145,14 @@ class _QueuePanelState extends State<QueuePanel> {
         // Local-first reorder: while an override is active the panel shows
         // the order the user dropped into place; the refetch triggered by the
         // revision bump confirms it right after, and the override is dropped
-        // — the swap is invisible because the content matches.
-        final override = _override;
+        // — the swap is invisible because the content matches. A listener has
+        // nothing to override: the host's next publish is the only truth.
+        final override = listenerView ? null : _override;
         final tracks = override ?? fetched;
         final revision = queueRevisionSignal();
         if (override != null &&
             _overrideRevision != null &&
-            queueState.hasValue &&
+            queueState!.hasValue &&
             !queueState.isLoading &&
             (revision != _overrideRevision ||
                 queueIndex + 1 != _overrideWindowStart)) {
@@ -163,7 +187,10 @@ class _QueuePanelState extends State<QueuePanel> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(24, 12, 16, 0),
                 sliver: SliverToBoxAdapter(
-                  child: _buildHeader(context, canClear: upcomingCount > 0),
+                  child: _buildHeader(
+                    context,
+                    canClear: upcomingCount > 0 && !listenerView,
+                  ),
                 ),
               ),
             if (playedCount > 0)
@@ -192,9 +219,11 @@ class _QueuePanelState extends State<QueuePanel> {
                   ),
                 ),
               ),
-            if (queueState.hasError && !queueState.hasValue)
+            if (!listenerView && queueState!.hasError && !queueState.hasValue)
               SliverToBoxAdapter(child: _ErrorRow(error: queueState.error!))
-            else if (!queueState.hasValue && queueState.isLoading)
+            else if (!listenerView &&
+                !queueState!.hasValue &&
+                queueState.isLoading)
               const SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.symmetric(vertical: 40),
@@ -224,6 +253,19 @@ class _QueuePanelState extends State<QueuePanel> {
                   // Reorder without a handle: long-press the row on touch,
                   // drag by the cover on desktop (see _QueueTrackRow).
                   onReorderItem: (oldIndex, newIndex) {
+                    // In a room the move is a request addressed by track id
+                    // and absolute position; a listener cannot reorder its
+                    // own copy at all.
+                    if (listenerView) {
+                      final track = tracks[oldIndex];
+                      unawaited(
+                        moveTrackInRoomQueue(
+                          track.id,
+                          (roomQueue?.start ?? 0) + queueIndex + 1 + newIndex,
+                        ),
+                      );
+                      return;
+                    }
                     // onReorderItem already shifts newIndex down for items
                     // moved downward; the window list starts right after the
                     // current track, so visible offsets shift back to
@@ -277,6 +319,12 @@ class _QueuePanelState extends State<QueuePanel> {
                           track: track,
                           absoluteIndex: absoluteIndex,
                           dragIndex: index,
+                          readOnly: listenerView,
+                          onRemove: listenerView
+                              ? () => unawaited(
+                                  removeTrackFromRoomQueue(track.id),
+                                )
+                              : null,
                         ),
                       ),
                     );
@@ -333,7 +381,10 @@ class _QueuePanelState extends State<QueuePanel> {
           titlePadding: EdgeInsets.zero,
           titleWidget: Padding(
             padding: const EdgeInsets.fromLTRB(24, 20, 16, 0),
-            child: _buildHeader(context, canClear: upcomingCount > 0),
+            child: _buildHeader(
+              context,
+              canClear: upcomingCount > 0 && !listenerView,
+            ),
           ),
           content: SizedBox(width: 460, height: 480, child: content),
           contentPadding: EdgeInsets.zero,
@@ -351,6 +402,13 @@ class _QueuePanelState extends State<QueuePanel> {
   Widget _buildHeader(BuildContext context, {required bool canClear}) {
     final cs = Theme.of(context).colorScheme;
     final contextLabel = describePlaybackContext(playbackContextSignal());
+    // In a room the panel doubles as the shared queue: the host answers
+    // pending edits here and owns the open-edit switch; a listener sees why
+    // its edits may need approval.
+    final inRoom = roomActiveSignal();
+    final isHost = roomCanControlSignal();
+    final roomQueue = roomQueueSignal();
+    final requests = roomQueueRequestsSignal();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -382,6 +440,32 @@ class _QueuePanelState extends State<QueuePanel> {
             ),
           ],
         ),
+        if (inRoom && !isHost) ...[
+          const SizedBox(height: 4),
+          Text(
+            (roomQueue?.openEdit ?? false)
+                ? 'Очередь комнаты — изменения применяются сразу'
+                : 'Очередь комнаты — изменения подтверждает ведущий',
+            style: TextStyle(
+              color: cs.onSurfaceVariant.withValues(alpha: 0.8),
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+        if (isHost && requests.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            requests.length == 1
+                ? 'Есть запрос на изменение очереди'
+                : 'Запросов на изменение очереди: ${requests.length}',
+            style: TextStyle(
+              color: cs.primary,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
         if (contextLabel != null) ...[
           const SizedBox(height: 2),
           Padding(
@@ -433,6 +517,23 @@ class _QueuePanelState extends State<QueuePanel> {
   }
 }
 
+/// A listener's view of the host's queue. The room carries id, title, artists
+/// and duration only — no covers — so rows fall back to the placeholder art.
+List<SimpleTrackDto> _roomTracks(RoomQueueDto? queue) {
+  if (queue == null) return const [];
+  return [
+    for (final item in queue.items)
+      SimpleTrackDto(
+        id: item.trackId,
+        title: item.title,
+        artists: [TrackArtistDto(id: '', name: item.artists)],
+        durationMs: item.durationMs,
+        isLiked: false,
+        isDisliked: false,
+      ),
+  ];
+}
+
 /// Human-readable "Сейчас играет из …" line for the queue source context,
 /// or null when the playback state carries no context. The kind words match
 /// the desktop client's wording (genitive: "из плейлиста/альбома/…").
@@ -476,6 +577,13 @@ class _QueueTrackRow extends StatelessWidget {
   /// discoverable with a mouse).
   final int? dragIndex;
 
+  /// A room listener sees the host's queue: tapping does not jump and the row
+  /// cannot be dragged. Removal still works, but as a request.
+  final bool readOnly;
+
+  /// Overrides the default local removal, which a listener must not do.
+  final VoidCallback? onRemove;
+
   const _QueueTrackRow({
     required this.track,
     this.absoluteIndex,
@@ -483,6 +591,8 @@ class _QueueTrackRow extends StatelessWidget {
     this.isPlaying = false,
     this.isPlayed = false,
     this.dragIndex,
+    this.readOnly = false,
+    this.onRemove,
   });
 
   @override
@@ -560,8 +670,11 @@ class _QueueTrackRow extends StatelessWidget {
               size: 18,
               color: cs.onSurfaceVariant,
             ),
-            onPressed: () =>
-                unawaited(PlaybackController.removeFromQueueAt(absoluteIndex!)),
+            onPressed:
+                onRemove ??
+                () => unawaited(
+                  PlaybackController.removeFromQueueAt(absoluteIndex!),
+                ),
           ),
         ],
       ],
@@ -580,7 +693,7 @@ class _QueueTrackRow extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: absoluteIndex == null
+        onTap: readOnly || absoluteIndex == null
             ? null
             : () => unawaited(
                 PlaybackController.jumpToQueueIndex(absoluteIndex!),
