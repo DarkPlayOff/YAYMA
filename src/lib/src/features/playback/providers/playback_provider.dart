@@ -774,7 +774,9 @@ class PlaybackController {
       await _pauseNow();
       return;
     }
-    if (!isPlayingSignal.peek()) return;
+    // No playing-flag guard: during a load or a track swap isPlaying is
+    // false, yet the track would start mid-call. Pause arms pause_requested
+    // so the load lands paused.
     await _pauseNow();
   }
 

@@ -132,12 +132,21 @@ class AudioFocusManager {
               await _fadeGainTo(100);
             }
             _transientPauseActive = true;
-            _resumeAfterTransient = isPlayingSignal.value;
+            // stablePlaying, not isPlaying: an interruption landing on a
+            // track swap would otherwise see the momentary false and skip
+            // the resume the user never cancelled.
+            _resumeAfterTransient = stablePlayingSignal.peek();
             await PlaybackController.pauseForSystem();
           } else if (_transientPauseActive) {
             _transientPauseActive = false;
             final shouldResume = _resumeAfterTransient;
             _resumeAfterTransient = false;
+            // Newer duck can land between the pause and its end; no duck-end
+            // follows that, so resuming at the ducked gain would stay quiet.
+            if (_ducked) {
+              _ducked = false;
+              await _fadeGainTo(100);
+            }
             if (shouldResume) {
               await PlaybackController.resumeForSystem();
             } else {
