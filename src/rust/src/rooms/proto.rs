@@ -72,6 +72,14 @@ pub struct TrackState {
     pub duration_ms: u32,
     pub playing: bool,
     pub position_ms: u64,
+    /// The host's crossfade length: a listener applies the same overlap, so a
+    /// room transitions like its host does and stays on one timeline.
+    #[serde(default)]
+    pub fade_ms: u32,
+    /// The host is repeating the current track. A listener must replay it too
+    /// instead of advancing into the next window row.
+    #[serde(default)]
+    pub repeat_single: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -84,6 +92,10 @@ pub struct QueueItem {
     pub artists: String,
     #[serde(default)]
     pub duration_ms: u32,
+    /// Cover URL, carried so a listener shows the same row as the host even
+    /// for a track its own account cannot resolve. Empty means placeholder.
+    #[serde(default)]
+    pub cover: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -133,7 +145,7 @@ pub struct Latency {
     pub ms: u32,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Serialize, Clone, Debug)]
 pub struct Snapshot {
     // Every field is defaulted so a frame that grows a field on the server
     // still parses on an older client; without this serde drops the whole
@@ -153,6 +165,14 @@ pub struct Snapshot {
     /// Server clock (ms) when `position_ms` was true.
     #[serde(default)]
     pub updated_at: i64,
+    /// The host's crossfade length, mirrored so a listener transitions the
+    /// same way the host does.
+    #[serde(default)]
+    pub fade_ms: u32,
+    /// The host is repeating the current track; a listener replays instead of
+    /// advancing into the next window row.
+    #[serde(default)]
+    pub repeat_single: bool,
 }
 
 #[derive(Deserialize, Debug)]
@@ -223,6 +243,11 @@ pub enum ServerMsg {
 /// Estimated server clock. The anchor is refreshed only by a pong whose
 /// round-trip is no worse than the best one seen, so jitter cannot bend the
 /// estimate back and forth.
+///
+/// Cloneable by value: a copy projects the same server time at any later
+/// instant, which is what a background fetch needs to stamp the position it
+/// will start the listener at.
+#[derive(Clone)]
 pub struct Clock {
     anchor_ms: i64,
     anchor_at: Instant,
@@ -302,6 +327,8 @@ mod tests {
             playing,
             position_ms,
             updated_at,
+            fade_ms: 0,
+            repeat_single: false,
         }
     }
 
@@ -334,6 +361,37 @@ mod tests {
 
         // Sanity: the anchor sits half a round trip ahead of the server stamp.
         assert!((10_050..=10_200).contains(&good));
+    }
+
+    #[test]
+    fn the_server_state_frame_matches_this_client() {
+        // The fixture is the server's own output, asserted byte for byte by
+        // `the_state_frame_matches_the_shared_fixture`. Here it must parse and
+        // every field it carries must be one this client reads: a server field
+        // nobody reads would silently stop being followed.
+        let text = include_str!("../../../../rooms-backend/fixtures/state_frame.json");
+        let Ok(ServerMsg::State { state, server_ms }) = serde_json::from_str(text) else {
+            panic!("the shared fixture must parse as a state frame");
+        };
+        assert_eq!(state.track_id, "12345");
+        assert_eq!(state.position_ms, 5_000);
+        assert_eq!(server_ms, 6_000);
+
+        let frame: serde_json::Value = serde_json::from_str(text).expect("json");
+        let sent: std::collections::BTreeSet<&str> = frame["state"]
+            .as_object()
+            .expect("state object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let parsed = serde_json::to_value(&state).expect("json");
+        let known: std::collections::BTreeSet<&str> = parsed
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(sent, known, "add the field to proto::Snapshot");
     }
 
     #[test]

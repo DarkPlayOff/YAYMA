@@ -92,7 +92,9 @@ impl PlayContext {
                     batch_id: Some(session.batch_id.clone()),
                 }
             }
-            PlaybackContext::Standalone => Self {
+            // A listener plays what the host chose: there is no context of its
+            // own to report, and pretending there is would write wrong history.
+            PlaybackContext::Standalone | PlaybackContext::Room => Self {
                 context: "other".into(),
                 context_item: None,
                 from: "desktop".into(),

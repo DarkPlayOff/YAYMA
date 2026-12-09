@@ -1,4 +1,6 @@
 mod room;
+#[cfg(test)]
+mod sim;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -75,8 +77,10 @@ const MAX_PENDING: usize = 512;
 /// room for a ping and still bounds how many parses one socket can cost.
 const MAX_FRAMES_PER_SEC: u32 = 12;
 /// `control` is broadcast to up to 15 listeners, so it gets its own, tighter
-/// budget: even a 1 Hz skip rate is far above normal use.
-const MAX_CONTROL_PER_SEC: u32 = 5;
+/// budget. It sits above the host's 200 ms publish tick rather than on it: a
+/// seek drag that lands six frames in one wall-clock second must not close the
+/// host's socket mid-session.
+const MAX_CONTROL_PER_SEC: u32 = 10;
 
 struct PendingGuard(Arc<AppState>);
 
@@ -95,6 +99,28 @@ async fn main() {
         )
         .init();
 
+    let state = build_state().await;
+    tokio::spawn(cleanup_loop(state.clone()));
+    tokio::spawn(flush_loop(state.clone()));
+    tokio::spawn(memory_loop(state.clone()));
+    tokio::spawn(stats_loop(state.clone()));
+
+    let app = router(state);
+
+    let port: u16 = std::env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8080);
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
+        .await
+        .expect("bind failed");
+    info!(port, "room server listening");
+    axum::serve(listener, app).await.expect("server failed");
+}
+
+/// The app state exactly as `main` builds it, minus the background loops, so a
+/// test can drive the real handlers over a real socket.
+async fn build_state() -> Arc<AppState> {
     let state = Arc::new(AppState {
         registry: Mutex::new(Registry::with_limits(max_connections(), max_memory_bytes())),
         pending: AtomicUsize::new(0),
@@ -111,24 +137,14 @@ async fn main() {
             "room server limits"
         );
     }
-    tokio::spawn(cleanup_loop(state.clone()));
-    tokio::spawn(flush_loop(state.clone()));
-    tokio::spawn(stats_loop(state.clone()));
+    state
+}
 
-    let app = Router::new()
+fn router(state: Arc<AppState>) -> Router {
+    Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/ws", get(upgrade))
-        .with_state(state);
-
-    let port: u16 = std::env::var("PORT")
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(8080);
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
-        .await
-        .expect("bind failed");
-    info!(port, "room server listening");
-    axum::serve(listener, app).await.expect("server failed");
+        .with_state(state)
 }
 
 /// Connection ceiling. Each connection costs memory, so the default keeps the
@@ -597,6 +613,18 @@ async fn flush_loop(state: Arc<AppState>) {
     loop {
         tick.tick().await;
         state.registry.lock().await.flush_pending();
+    }
+}
+
+/// Refreshes the memory guard's sample off the registry lock: `/proc/self/statm`
+/// is a blocking read, and a join flood must not be paying for it under the
+/// mutex that every connection needs.
+async fn memory_loop(state: Arc<AppState>) {
+    let mut tick = tokio::time::interval(room::RSS_TTL);
+    loop {
+        tick.tick().await;
+        let sample = room::current_rss_bytes();
+        state.registry.lock().await.set_memory_sample(sample);
     }
 }
 

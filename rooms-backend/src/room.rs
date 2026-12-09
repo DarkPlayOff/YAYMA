@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
 use tracing::warn;
 
-/// How long a room survives without its host connection. The host token lets
-/// the same client reclaim it before the deadline.
+/// How long an empty room survives without its host connection. The host
+/// token lets the same client reclaim it before the deadline. A room that still
+/// has listeners is not empty: it stays frozen until the last one leaves.
 pub const HOST_GRACE: Duration = Duration::from_secs(60);
 /// How long a room whose host is alone with nothing playing may sit unused
 /// before it is closed. Without it a host that opened a room and stopped
@@ -58,15 +59,24 @@ const MAX_LATENCY_MS: u32 = 5_000;
 /// At most one latency frame per room in this window; changes in between are
 /// batched into the next one.
 const LATENCY_INTERVAL: Duration = Duration::from_secs(60);
-/// How long a RSS sample is reused by the memory guard. It only needs to catch
-/// a trend, and a per-join `/proc` read under the registry lock is the one cost
-/// that would grow with an attack.
-const RSS_TTL: Duration = Duration::from_secs(1);
+/// How often the memory guard's RSS sample is refreshed. It only needs to
+/// catch a trend, and the read happens on a timer instead of on the join path.
+pub const RSS_TTL: Duration = Duration::from_secs(1);
 
-/// Cap on the shared queue window. The client sends 26 items (5 back, 20 ahead);
-/// 40 leaves slack while keeping the largest possible frame — 40 items with
-/// 64-char fields — under both the inbound cap and the outbound buffer.
-const MAX_QUEUE_ITEMS: usize = 40;
+/// Cap on the shared queue window. The client sends 26 items (5 back, 20 ahead,
+/// the current one); 26 is that exact window, because a queue row now carries a
+/// cover URL and a wider window at worst-case field lengths breaks the 16 KiB
+/// inbound cap (40 items reach 22 KB).
+const MAX_QUEUE_ITEMS: usize = 26;
+/// Longest track id that travels in a queue frame or a queue edit, in bytes.
+/// The two must match: a listener edits by id, and an id clipped shorter here
+/// than in the edit would name a track the host cannot find, so the edit would
+/// fail silently. Real ids are a few digits.
+const MAX_TRACK_ID_BYTES: usize = 32;
+
+/// Longest crossfade a listener will apply on a host's word. The setting itself
+/// tops out well below this; the cap only stops a hostile host.
+const MAX_FADE_MS: u32 = 30_000;
 /// How many listener edits may wait for the host at once. Beyond this the host
 /// cannot keep up anyway, so the sender is told to retry.
 const MAX_QUEUE_REQUESTS: usize = 8;
@@ -144,6 +154,14 @@ pub struct TrackState {
     pub duration_ms: u32,
     pub playing: bool,
     pub position_ms: u64,
+    /// The host's crossfade length. A listener overlaps by the same amount, so
+    /// both sides stay on one timeline instead of one running ahead.
+    #[serde(default)]
+    pub fade_ms: u32,
+    /// The host is repeating the current track, so a listener must replay it
+    /// instead of advancing into the next window row.
+    #[serde(default)]
+    pub repeat_single: bool,
 }
 
 /// One entry of the room's shared queue. Only what the room needs to draw the
@@ -158,6 +176,10 @@ pub struct QueueItem {
     pub artists: String,
     #[serde(default)]
     pub duration_ms: u32,
+    /// Cover URL, so a listener shows the same row as the host even for a
+    /// track its own account cannot see. Empty means placeholder art.
+    #[serde(default)]
+    pub cover: String,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
@@ -217,7 +239,10 @@ pub struct Snapshot {
     pub position_ms: u64,
     /// Server clock (ms) when `position_ms` was true.
     pub updated_at: i64,
-    pub version: u64,
+    /// The host's crossfade, forwarded so listeners overlap the same way.
+    pub fade_ms: u32,
+    /// The host is repeating the current track, so listeners replay it.
+    pub repeat_single: bool,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -395,10 +420,10 @@ pub struct Registry {
     created_total: u64,
     joined_total: u64,
     peak_connections: usize,
-    /// Last RSS sample, so a join flood does not turn the memory guard into a
-    /// `/proc` read on every request under the registry lock.
+    /// Last RSS sample. Taken by a background timer via
+    /// [`Registry::set_memory_sample`], so a join flood never turns the memory
+    /// guard into a `/proc` read under the registry lock.
     rss: Option<u64>,
-    rss_at: Option<Instant>,
 }
 
 impl Default for Registry {
@@ -423,7 +448,6 @@ impl Registry {
             joined_total: 0,
             peak_connections: 0,
             rss: None,
-            rss_at: None,
         }
     }
 
@@ -461,19 +485,16 @@ impl Registry {
 
     /// True when the process has already spent its memory budget. Unreadable
     /// RSS (non-Linux) means "no opinion" and leaves the connection cap to do
-    /// the job. The reading is cached for [`RSS_TTL`]: it only has to catch a
-    /// trend, and a join flood must not read `/proc` on every attempt while
-    /// holding the registry lock.
-    fn over_memory(&mut self) -> bool {
-        let now = Instant::now();
-        if self
-            .rss_at
-            .is_none_or(|at| now.saturating_duration_since(at) >= RSS_TTL)
-        {
-            self.rss = current_rss_bytes();
-            self.rss_at = Some(now);
-        }
+    /// the job. This reads the cached sample only: the `/proc` read happens on
+    /// a timer, never on the join path while the registry lock is held.
+    fn over_memory(&self) -> bool {
         self.rss.is_some_and(|rss| rss > self.max_memory_bytes)
+    }
+
+    /// Replaces the memory guard's sample. Called by the server's timer, which
+    /// reads `/proc` outside the lock.
+    pub fn set_memory_sample(&mut self, bytes: Option<u64>) {
+        self.rss = bytes;
     }
 
     /// Creates a room; `code` is generated. Host token is returned once and
@@ -711,7 +732,6 @@ impl Registry {
         {
             return true;
         }
-        let version = room.snapshot.as_ref().map_or(1, |s| s.version + 1);
         room.snapshot = Some(Snapshot {
             track_id: state.track_id,
             title: state.title,
@@ -720,7 +740,8 @@ impl Registry {
             playing: state.playing,
             position_ms: state.position_ms,
             updated_at: now_ms,
-            version,
+            fade_ms: state.fade_ms,
+            repeat_single: state.repeat_single,
         });
         room.last_activity = Instant::now();
         emit_state(room, now_ms);
@@ -858,16 +879,21 @@ impl Registry {
         }
     }
 
-    /// Removes a connection. Host loss keeps the room alive for [`HOST_GRACE`]
-    /// with playback frozen, so listeners do not run past the host.
+    /// Removes a connection. Host loss freezes playback and keeps the room
+    /// alive for [`HOST_GRACE`] when it is empty, or for as long as any
+    /// listener stays, so a closed laptop does not end everyone's session.
     pub fn leave(&mut self, code: &str, conn: u64) {
         let now_ms = now_ms();
         let Some(room) = self.rooms.get_mut(code) else {
             return;
         };
-        if room.members.remove(&conn).is_some() {
-            self.connections = self.connections.saturating_sub(1);
+        // A socket that was never a member (a replaced host's old connection)
+        // still reaches `leave`; sending a member list for it would spend one
+        // of the room's two frames per second for nothing.
+        if room.members.remove(&conn).is_none() {
+            return;
         }
+        self.connections = self.connections.saturating_sub(1);
         // A request from a member who left can never be answered, and the
         // host's inbox must not show ghosts.
         room.queue_requests.retain(|request| request.from != conn);
@@ -892,7 +918,6 @@ impl Registry {
                 snapshot.position_ms = projected(snapshot, now_ms);
                 snapshot.playing = false;
                 snapshot.updated_at = now_ms;
-                snapshot.version += 1;
                 emit_state(room, now_ms);
             }
         }
@@ -913,15 +938,19 @@ impl Registry {
         self.rooms.remove(code);
     }
 
-    /// Drops expired rooms, expires host-grace windows and closes empty rooms
-    /// nobody has used for [`IDLE_EMPTY_ROOM`]. Frames that cannot be delivered
-    /// are dropped with the room.
+    /// Drops rooms whose host-grace window ended with nobody left, and closes
+    /// empty rooms nobody has used for [`IDLE_EMPTY_ROOM`]. Frames that cannot
+    /// be delivered are dropped with the room.
     pub fn cleanup(&mut self) {
         let now = Instant::now();
         let mut drop_codes = Vec::new();
         for (code, room) in &mut self.rooms {
+            // Only an empty room ends on the deadline: listeners still present
+            // are a live session waiting out a host that may come back.
             let expired = match room.host_deadline {
-                Some(deadline) => room.host_conn.is_none() && now >= deadline,
+                Some(deadline) => {
+                    room.host_conn.is_none() && room.members.is_empty() && now >= deadline
+                }
                 None => false,
             };
             let idle = room.host_conn.is_some()
@@ -1039,6 +1068,10 @@ fn sanitize(state: TrackState) -> TrackState {
         duration_ms: state.duration_ms.min(24 * 60 * 60 * 1000),
         playing: state.playing,
         position_ms: state.position_ms.min(24 * 60 * 60 * 1000),
+        // A listener applies this to its own player, so a hostile host must not
+        // be able to ask for an absurd overlap.
+        fade_ms: state.fade_ms.min(MAX_FADE_MS),
+        repeat_single: state.repeat_single,
     }
 }
 
@@ -1047,14 +1080,15 @@ fn sanitize(state: TrackState) -> TrackState {
 /// zero-width joiners. `\u{202e}` alone would flip the rest of a line.
 fn sanitize_item(item: QueueItem) -> QueueItem {
     QueueItem {
-        // 32 and 64 chars, not 128 and 200: the queue row is a single
-        // ellipsised line, and a 40-item window with 128-char fields reaches
-        // 23 KB — over the 16 KiB inbound cap, and enough to overflow a
-        // listener's write buffer. Real ids and titles are far shorter.
-        track_id: printable(&item.track_id, 32),
-        title: printable(&item.title, 64),
-        artists: printable(&item.artists, 64),
+        // 32 bytes for the id and 64 for the text: the queue row is a single
+        // ellipsised line, and a 26-item window at these byte caps stays under
+        // the 16 KiB inbound cap even when every character is CJK or a quote
+        // (which JSON escapes to two bytes).
+        track_id: printable_bytes(&item.track_id, MAX_TRACK_ID_BYTES),
+        title: printable_bytes(&item.title, 64),
+        artists: printable_bytes(&item.artists, 64),
         duration_ms: item.duration_ms.min(24 * 60 * 60 * 1000),
+        cover: sanitize_cover(&item.cover),
     }
 }
 
@@ -1073,10 +1107,10 @@ fn sanitize_op(op: QueueOp) -> QueueOp {
             item: sanitize_item(item),
         },
         QueueOp::Remove { track_id } => QueueOp::Remove {
-            track_id: printable(&track_id, 128),
+            track_id: printable_bytes(&track_id, MAX_TRACK_ID_BYTES),
         },
         QueueOp::Move { track_id, to } => QueueOp::Move {
-            track_id: printable(&track_id, 128),
+            track_id: printable_bytes(&track_id, MAX_TRACK_ID_BYTES),
             to,
         },
     }
@@ -1104,6 +1138,55 @@ pub fn printable(raw: &str, max: usize) -> String {
         })
         .take(max)
         .collect()
+}
+
+/// [`printable`] capped in UTF-8 bytes. A queue frame's size is bytes, not
+/// characters: a 64-char CJK title is 192 bytes and pushed the host's 26-row
+/// window over the 16 KiB inbound cap. The cut lands on a character boundary.
+fn printable_bytes(raw: &str, max: usize) -> String {
+    let mut filtered = printable(raw, usize::MAX);
+    let mut end = filtered.len().min(max);
+    while !filtered.is_char_boundary(end) {
+        end -= 1;
+    }
+    filtered.truncate(end);
+    filtered
+}
+
+/// Longest cover URL the wire carries, in bytes. A real track cover is ~100
+/// chars: host, `get-music-content` path with two segments, and `600x600`.
+const MAX_COVER_BYTES: usize = 160;
+
+/// The only hosts a queue cover may come from. A cover is a URL every
+/// listener's device fetches on its own, so a room must not be able to point
+/// them at a server it chooses — that would leak every listener's address.
+///
+/// `music-avatars` serves user-uploaded art; dropping it left those rows
+/// without covers for listeners while the host still saw them.
+const COVER_HOSTS: [&str; 3] = [
+    "https://avatars.yandex.net/",
+    "https://avatars.mds.yandex.net/",
+    "https://music-avatars.music.yandex.net/",
+];
+
+/// Keeps a cover only when it is a plain URL on Yandex's avatar hosts.
+/// Anything else becomes empty, which clients draw as placeholder art.
+///
+/// A URL over the cap is dropped rather than clipped: a cut-off URL is
+/// guaranteed to 404, and an error icon is worse than placeholder art.
+pub fn sanitize_cover(raw: &str) -> String {
+    let url = printable_bytes(raw, MAX_COVER_BYTES);
+    let plain = url
+        .bytes()
+        .all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\');
+    if raw.len() <= MAX_COVER_BYTES
+        && plain
+        && COVER_HOSTS.iter().any(|host| url.starts_with(host))
+    {
+        url
+    } else {
+        String::new()
+    }
 }
 
 /// Avatars live on one fixed Yandex host, so the wire carries only the id.
@@ -1222,28 +1305,33 @@ fn emit_members(room: &mut Room, except: Option<u64>) {
 /// one-minute window decides when this is tried; the budget is what keeps a
 /// join flood from turning every newcomer's first ping into a frame.
 fn emit_latency(room: &mut Room) {
-    if !take_token(room) {
-        room.pending_latency = true;
-        return;
-    }
-    room.pending_latency = false;
+    // Work out what moved before spending a token: a probe that changed
+    // nothing must not eat a broadcast the host could have used for a seek,
+    // and `last_latency` stays where it was so the next probe tries again.
     let entries: Vec<LatencyEntry> = room
         .members
-        .iter_mut()
+        .iter()
         .filter_map(|(id, member)| {
             let ms = member.ping_ms?;
             let moved = member
                 .latency_sent
                 .is_none_or(|sent| sent.abs_diff(ms) >= LATENCY_STEP_MS);
-            if !moved {
-                return None;
-            }
-            member.latency_sent = Some(ms);
-            Some(LatencyEntry { id: *id, ms })
+            moved.then_some(LatencyEntry { id: *id, ms })
         })
         .collect();
     if entries.is_empty() {
+        room.pending_latency = false;
         return;
+    }
+    if !take_token(room) {
+        room.pending_latency = true;
+        return;
+    }
+    room.pending_latency = false;
+    for entry in &entries {
+        if let Some(member) = room.members.get_mut(&entry.id) {
+            member.latency_sent = Some(entry.ms);
+        }
     }
     room.last_latency = Some(Instant::now());
     broadcast(room, &ServerMsg::Latency { entries });

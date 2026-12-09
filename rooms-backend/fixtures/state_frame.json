@@ -1,0 +1,15 @@
+{
+  "t": "state",
+  "state": {
+    "track_id": "12345",
+    "title": "Город",
+    "artists": "Кино",
+    "duration_ms": 240000,
+    "playing": true,
+    "position_ms": 5000,
+    "updated_at": 1000,
+    "fade_ms": 0,
+    "repeat_single": false
+  },
+  "server_ms": 6000
+}

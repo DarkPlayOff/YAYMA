@@ -1,7 +1,7 @@
 [package]
 name = "yayma"
 edition = "2024"
-version = "0.1.0"
+version = "0.1.0" # for actual value see pubspec.yaml
 license = "GPL-3.0-or-later"
 
 [lib]
@@ -10,7 +10,9 @@ crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
 
-# Core 
+# Core
+yandex-music = "0.7.0"
+flutter_rust_bridge = { version = "=2.13.0" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "fs"] }
 reqwest = { version = "0.13.5", default-features = false, features = [
   "rustls",
@@ -35,9 +37,8 @@ rodio = { version = "0.23.0", default-features = false, features = [
   "crossbeam-channel",
 ] }
 
-yandex-music = "0.7.0"
+
 chrono = { version = "0.4.45", features = ["serde"] }
-flutter_rust_bridge = { version = "=2.13.0" }
 serde = { version = "1.0.229", features = ["derive"] }
 
 # Logging

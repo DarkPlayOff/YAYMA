@@ -37,6 +37,18 @@ pub enum AudioMessage {
     /// a separate `Resume` message races the spawned playback task, which applies
     /// its own start-paused state afterwards and would pause it right back.
     RestoreTrack(Track, Duration, bool),
+    /// A room listener loading the host's track: remembers the context the room
+    /// replaced, unlike [`Self::RestoreTrack`] which also serves restores.
+    /// A room listener loading the host's track together with the published
+    /// queue window. `index` points at the playing track inside `tracks`.
+    ///
+    /// The window is what makes a listener a normal player: gapless, crossfade
+    /// and the cover carousel all need to know the next track, and a one-track
+    /// queue cannot provide it.
+    RoomLoad(Vector<Track>, usize, Duration, bool),
+    /// A later publish of the same window: replaces the list and the cursor
+    /// without restarting the sound.
+    RoomQueue(Vector<Track>, usize),
     /// Puts a saved queue back after leaving a room: tracks, the index that
     /// was playing, and its position/state.
     RestoreQueue(Vector<Track>, usize, bool, Duration),

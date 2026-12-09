@@ -58,6 +58,13 @@ class _RoomServerDialogState extends State<RoomServerDialog> {
       showAppWarning('Адрес должен начинаться с ws:// или wss://');
       return;
     }
+    // A bare host connects to `/`, not to the room endpoint, and the failure
+    // ("Не удалось подключиться") says nothing about the missing path.
+    final parsed = url.isEmpty ? null : Uri.tryParse(url);
+    if (parsed != null && (parsed.path.isEmpty || parsed.path == '/')) {
+      showAppWarning('Укажите полный адрес с путём, например wss://host/ws');
+      return;
+    }
     setState(() => _saving = true);
     final ok = await runRustAction(
       (ctx) => simple.setRoomServer(ctx: ctx, url: url),

@@ -14,10 +14,16 @@ RUN cargo build --release
 
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/yayma-room-server /usr/local/bin/yayma-room-server
 
+# The server holds rooms in memory only, so a restart is a data-loss event for
+# every room: run one replica. The health check is what lets the platform see a
+# wedged process instead of routing joins into it.
 ENV PORT=8080
 EXPOSE 8080
+USER nobody
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${PORT}/healthz" || exit 1
 CMD ["yayma-room-server"]

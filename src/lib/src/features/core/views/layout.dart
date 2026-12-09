@@ -257,53 +257,56 @@ class _AppLayoutState extends State<AppLayout>
     return Positioned.fill(
       child: Padding(
         padding: EdgeInsets.only(top: isCustomTitlebar ? 32.0 : 0),
-        child: Stack(
+        // The room banner is a row of the layout, not an overlay: an overlay at
+        // the top hides the page header and the search field on every tab.
+        child: Column(
           children: [
-            // Independent stacks per tab, so each keeps its own scroll state.
-            Positioned.fill(
+            const RoomQueueRequestBanner(),
+            Expanded(
               child: Stack(
-                children: rootSections
-                    .map(
-                      (root) => _RootBucket(
-                        root: root,
-                        direction: _tabDirection,
-                        back: _back,
-                        backScreen: () => _backScreen,
-                        backUnder: () => _backUnder,
-                      ),
-                    )
-                    .toList(),
-              ),
-            ),
-            // Queue edits from room listeners, answered without opening the
-            // queue panel.
-            const Positioned(
-              top: 8,
-              left: 0,
-              right: 0,
-              child: RoomQueueRequestBanner(),
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              // Floating player sits above the floating navbar on narrow
-              // layouts, plus the Android system navigation inset.
-              bottom:
-                  ((isNarrow && !(Platform.isAndroid && showLyricsSignal.value))
-                      ? 80.0
-                      : 0.0) +
-                  systemBottom,
-              // While the full player covers the app, the bar keeps painting
-              // behind it. Unmount it on Android instead.
-              child: ValueListenableBuilder<double>(
-                valueListenable: mobileFullPlayerProgress,
-                builder: (context, progress, child) {
-                  if (Platform.isAndroid && progress > 0.999) {
-                    return const SizedBox.shrink();
-                  }
-                  return child!;
-                },
-                child: _AnimatedPlayerBar(isHome: isHome),
+                children: [
+                  // Independent stacks per tab, so each keeps its own scroll state.
+                  Positioned.fill(
+                    child: Stack(
+                      children: rootSections
+                          .map(
+                            (root) => _RootBucket(
+                              root: root,
+                              direction: _tabDirection,
+                              back: _back,
+                              backScreen: () => _backScreen,
+                              backUnder: () => _backUnder,
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    // Floating player sits above the floating navbar on narrow
+                    // layouts, plus the Android system navigation inset.
+                    bottom:
+                        ((isNarrow &&
+                                !(Platform.isAndroid &&
+                                    showLyricsSignal.value))
+                            ? 80.0
+                            : 0.0) +
+                        systemBottom,
+                    // While the full player covers the app, the bar keeps
+                    // painting behind it. Unmount it on Android instead.
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: mobileFullPlayerProgress,
+                      builder: (context, progress, child) {
+                        if (Platform.isAndroid && progress > 0.999) {
+                          return const SizedBox.shrink();
+                        }
+                        return child!;
+                      },
+                      child: _AnimatedPlayerBar(isHome: isHome),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

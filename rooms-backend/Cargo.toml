@@ -25,6 +25,12 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
   "ansi",
 ] }
 
+[dev-dependencies]
+tokio-tungstenite = { version = "0.29", default-features = false, features = [
+  "connect",
+  "handshake",
+] }
+
 [profile.release]
 opt-level = 3
 lto = "thin"

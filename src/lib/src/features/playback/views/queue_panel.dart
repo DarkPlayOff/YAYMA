@@ -124,11 +124,14 @@ class _QueuePanelState extends State<QueuePanel> {
         final queueCount = listenerView
             ? (roomQueue?.total ?? 0)
             : queueCountSignal();
-        // The shared view is the window itself: everything in it is ahead of
-        // the current track. Computing from `total` would claim the whole
-        // host playlist is on screen.
+        // The shared view is the window itself, minus the current track that
+        // is drawn above it. The listener counts against the host's real
+        // queue length, so a 26-item window over 300 tracks still says "274
+        // more"; the host has its own local count.
         final upcomingCount = listenerView
-            ? (roomQueue?.items.length ?? 0)
+            ? ((roomQueue?.total ?? 0) -
+                      (roomQueue == null ? 0 : roomFirstUpcoming(roomQueue)))
+                  .clamp(0, 1 << 30)
             : queueCount - queueIndex - 1;
         // Already-played rows carry their absolute start index; the count is
         // clamped to the playhead so a stale window (kept while a move
@@ -261,7 +264,7 @@ class _QueuePanelState extends State<QueuePanel> {
                       unawaited(
                         moveTrackInRoomQueue(
                           track.id,
-                          (roomQueue?.start ?? 0) + queueIndex + 1 + newIndex,
+                          roomFirstUpcoming(roomQueue!) + newIndex,
                         ),
                       );
                       return;
@@ -310,7 +313,12 @@ class _QueuePanelState extends State<QueuePanel> {
                   },
                   itemBuilder: (context, index) {
                     final track = tracks[index];
-                    final absoluteIndex = queueIndex + 1 + index;
+                    // The list starts right after the current track; a
+                    // listener's window also starts at `start`, which the host
+                    // path folds into `queueIndex`.
+                    final absoluteIndex = listenerView
+                        ? roomFirstUpcoming(roomQueue!) + index
+                        : queueIndex + 1 + index;
                     return KeyedSubtree(
                       key: ValueKey('queue_${track.id}#${ordinals[index]}'),
                       child: ReorderableDelayedDragStartListener(
@@ -517,17 +525,30 @@ class _QueuePanelState extends State<QueuePanel> {
   }
 }
 
-/// A listener's view of the host's queue. The room carries id, title, artists
-/// and duration only — no covers — so rows fall back to the placeholder art.
+/// A listener's view of the host's queue: only the part after the current
+/// track, because the current one is drawn as its own row above the list.
+/// `index` is an offset into the window, so the first row the listener sees is
+/// at `start + index + 1` — the absolute position a move must carry. The room
+/// carries ids, titles and durations; covers come from the frame, so a track
+/// missing its cover falls back to the placeholder.
+int roomFirstUpcoming(RoomQueueDto queue) => queue.start + queue.index + 1;
+
+/// The window's rows after the current track: `index` points at the current
+/// track, which the panel draws as its own row above the list.
+List<RoomQueueItemDto> roomUpcoming(RoomQueueDto queue) =>
+    queue.items.skip(queue.index + 1).toList();
+
 List<SimpleTrackDto> _roomTracks(RoomQueueDto? queue) {
   if (queue == null) return const [];
+  final items = roomUpcoming(queue);
   return [
-    for (final item in queue.items)
+    for (final item in items)
       SimpleTrackDto(
         id: item.trackId,
         title: item.title,
         artists: [TrackArtistDto(id: '', name: item.artists)],
         durationMs: item.durationMs,
+        coverUrl: item.coverUrl,
         isLiked: false,
         isDisliked: false,
       ),

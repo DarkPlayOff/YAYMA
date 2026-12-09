@@ -37,13 +37,20 @@ pub fn room_set_open_edit(open: bool) {
 
 /// Asks the room to append a track to the shared queue. For the host (and for
 /// anyone while open edit is on) it applies immediately.
-pub fn room_queue_add(track_id: String, title: String, artists: String, duration_ms: u32) -> bool {
+pub fn room_queue_add(
+    track_id: String,
+    title: String,
+    artists: String,
+    duration_ms: u32,
+    cover: String,
+) -> bool {
     crate::rooms::queue_op(crate::rooms::proto::QueueOp::Add {
         item: crate::rooms::proto::QueueItem {
             track_id,
             title,
             artists,
             duration_ms,
+            cover,
         },
     })
 }
@@ -67,6 +74,8 @@ pub async fn room_queue_add_track(ctx: &AppContext, track_id: String) -> bool {
             .collect::<Vec<_>>()
             .join(", "),
         track.duration.map_or(0, |d| d.as_millis() as u32),
+        crate::api::models::cover_ref(&track, crate::api::models::COVER_SIZE_MEDIUM)
+            .unwrap_or_default(),
     )
 }
 
@@ -78,10 +87,10 @@ pub fn room_queue_move(track_id: String, to: u32) -> bool {
     crate::rooms::queue_op(crate::rooms::proto::QueueOp::Move { track_id, to })
 }
 
-/// Host answers a pending edit. `accept` false rejects it.
+/// Host answers a pending edit. `accept` false rejects it. Returns false when
+/// the answer could not be handed to a live session.
 pub fn room_resolve_queue(id: u64, accept: bool) -> bool {
-    crate::rooms::resolve_queue(id, accept);
-    true
+    crate::rooms::resolve_queue(id, accept)
 }
 
 /// Events of the live room. Subscribe once at startup; joins and reconnects
@@ -134,6 +143,9 @@ pub struct RoomQueueItemDto {
     pub title: String,
     pub artists: String,
     pub duration_ms: u32,
+    /// Carried in the frame by the host, so a listener shows the same art even
+    /// for a track its own account cannot resolve. `None` means placeholder.
+    pub cover_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]

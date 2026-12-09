@@ -47,6 +47,8 @@ fn state_frame(playing: bool, position_ms: u64) -> TrackState {
         duration_ms: 200_000,
         playing,
         position_ms,
+        fade_ms: 0,
+        repeat_single: false,
     }
 }
 
@@ -154,18 +156,21 @@ fn a_seventeenth_member_is_refused() {
 }
 
 #[test]
-fn the_memory_guard_reuses_a_fresh_sample() {
-    // Opposite cached verdicts under a fresh timestamp: at least one would
-    // flip if the guard re-read RSS instead of using the cache.
-    let mut under = Registry::with_limits(8, 0);
-    under.rss = Some(0);
-    under.rss_at = Some(Instant::now());
+fn the_memory_guard_reads_the_sampled_value() {
+    // The guard must not read `/proc` itself: the timer feeds it a sample, and
+    // the verdict follows that sample only.
+    let mut under = Registry::with_limits(8, 1024);
+    under.set_memory_sample(Some(0));
     assert!(!under.over_memory());
 
-    let mut over = Registry::with_limits(8, 0);
-    over.rss = Some(u64::MAX);
-    over.rss_at = Some(Instant::now());
+    let mut over = Registry::with_limits(8, 1024);
+    over.set_memory_sample(Some(u64::MAX));
     assert!(over.over_memory());
+
+    // Unreadable RSS (non-Linux) leaves the connection cap in charge.
+    let mut unknown = Registry::with_limits(8, 1024);
+    unknown.set_memory_sample(None);
+    assert!(!unknown.over_memory());
 }
 
 #[test]
@@ -178,19 +183,24 @@ fn the_supported_range_covers_the_current_version() {
 
 #[test]
 fn a_long_queue_frame_stays_under_the_inbound_cap() {
-    // The bug this guards: 200-char Cyrillic titles in a 26-item window
-    // produced a 22 KB frame, over the 16 KiB inbound cap, and the server
-    // closed the host's connection mid-track. Every field is at its worst
-    // length here, `track_id` included: with 128-char ids the frame reached
-    // 23 KB and could overflow a listener's 64 KiB write buffer.
-    let long = "Ж".repeat(200);
+    // The bug this guards: 64-char CJK titles in a 26-item window produced an
+    // 18.6 KB frame, over the 16 KiB inbound cap, and the server closed the
+    // host's connection mid-track. Caps are bytes now, and this row is built at
+    // the true worst case: text JSON escapes to two bytes per char, and a cover
+    // that survives sanitising at exactly the cap.
+    let escaped = "\"".repeat(200);
+    let cover = format!(
+        "https://avatars.yandex.net/{}",
+        "x".repeat(MAX_COVER_BYTES - "https://avatars.yandex.net/".len())
+    );
     let queue = QueueState {
         items: (0..MAX_QUEUE_ITEMS)
             .map(|_| QueueItem {
-                track_id: long.clone(),
-                title: long.clone(),
-                artists: long.clone(),
+                track_id: escaped.clone(),
+                title: escaped.clone(),
+                artists: escaped.clone(),
                 duration_ms: 214_000,
+                cover: cover.clone(),
             })
             .collect(),
         index: 0,
@@ -199,17 +209,119 @@ fn a_long_queue_frame_stays_under_the_inbound_cap() {
         open_edit: false,
     };
     let sanitized = sanitize_queue(queue);
-    let frame = frame(&ServerMsg::Queue {
-        queue: sanitized.clone(),
-    });
+    // The row really is full: nothing was dropped, so the frame is the worst.
+    assert_eq!(sanitized.items[0].title.len(), 64);
+    assert_eq!(sanitized.items[0].track_id.len(), MAX_TRACK_ID_BYTES);
+    assert_eq!(sanitized.items[0].cover.len(), MAX_COVER_BYTES);
+    let frame = frame(&ServerMsg::Queue { queue: sanitized });
     assert!(
         frame.len() < 16 * 1024,
         "queue frame is {} B, over the 16 KiB inbound cap",
         frame.len()
     );
-    // Sanitising must actually shorten the text, not just pass it through.
-    assert_eq!(sanitized.items[0].title.chars().count(), 64);
-    assert_eq!(sanitized.items[0].track_id.chars().count(), 32);
+}
+
+#[test]
+fn a_host_fade_is_clamped_before_it_reaches_listeners() {
+    // A listener applies this value to its own player, so a hostile host must
+    // not be able to ask for an absurd overlap.
+    let state = sanitize(TrackState {
+        fade_ms: u32::MAX,
+        ..state_frame(true, 0)
+    });
+    assert_eq!(state.fade_ms, MAX_FADE_MS);
+
+    // A sane value passes through unchanged.
+    let state = sanitize(TrackState {
+        fade_ms: 6_000,
+        ..state_frame(true, 0)
+    });
+    assert_eq!(state.fade_ms, 6_000);
+}
+
+#[test]
+fn a_cover_is_only_kept_on_a_yandex_avatar_host() {
+    // A cover is a URL every listener's device fetches by itself, so a room
+    // must not be able to point them at a server it picks: that would leak
+    // every listener's address to the host.
+    let own = "https://avatars.yandex.net/get-music-content/1/a/600x600";
+    assert_eq!(sanitize_cover(own), own);
+    assert_eq!(
+        sanitize_cover("https://avatars.mds.yandex.net/get-music-content/1/a/600x600"),
+        "https://avatars.mds.yandex.net/get-music-content/1/a/600x600"
+    );
+    // User-uploaded art comes from this host; rejecting it left a listener
+    // without the cover the host was showing.
+    assert_eq!(
+        sanitize_cover("https://music-avatars.music.yandex.net/get-music-content/1/u.abc/600x600"),
+        "https://music-avatars.music.yandex.net/get-music-content/1/u.abc/600x600"
+    );
+
+    for hostile in [
+        "https://evil.example/track.png",
+        "http://avatars.yandex.net/x",
+        "https://avatars.yandex.net.evil.example/x",
+        "javascript:alert(1)",
+        "//avatars.yandex.net/x",
+        "",
+    ] {
+        assert_eq!(sanitize_cover(hostile), "", "{hostile} must be dropped");
+    }
+
+    // A cover longer than the cap is dropped, not clipped: a cut-off URL is
+    // guaranteed to 404, and clients would show an error icon for it.
+    let long = format!(
+        "https://avatars.yandex.net/get-music-content/{}/a/600x600",
+        "x".repeat(400)
+    );
+    assert_eq!(sanitize_cover(&long), "");
+
+    // Exactly at the cap still goes through, so the limit is a real bound and
+    // not a reason to lose a cover that fits.
+    let exact = format!(
+        "https://avatars.yandex.net/{}",
+        "x".repeat(MAX_COVER_BYTES - "https://avatars.yandex.net/".len())
+    );
+    assert_eq!(exact.len(), MAX_COVER_BYTES);
+    assert_eq!(sanitize_cover(&exact), exact);
+}
+
+#[test]
+fn a_queue_edit_names_the_same_id_the_queue_showed() {
+    // A listener edits by id. If the queue clipped ids further than the edit
+    // does, the host would get an id it can never find, and the edit would be
+    // answered "applied" while changing nothing.
+    let long = "Ж".repeat(200);
+    let item = sanitize_item(QueueItem {
+        track_id: long.clone(),
+        ..QueueItem::default()
+    });
+    let QueueOp::Remove { track_id: removed } = sanitize_op(QueueOp::Remove {
+        track_id: long.clone(),
+    }) else {
+        panic!("remove stays a remove");
+    };
+    let QueueOp::Move {
+        track_id: moved, ..
+    } = sanitize_op(QueueOp::Move {
+        track_id: long,
+        to: 1,
+    })
+    else {
+        panic!("move stays a move");
+    };
+    assert_eq!(item.track_id, removed);
+    assert_eq!(item.track_id, moved);
+
+    // And the clipped id still addresses the published item.
+    let queue = QueueState {
+        items: vec![item.clone()],
+        ..QueueState::default()
+    };
+    assert!(request_applies(
+        &queue,
+        &QueueOp::Remove { track_id: removed }
+    ));
 }
 
 #[test]
@@ -225,6 +337,7 @@ fn the_host_queue_is_broadcast_and_edits_are_routed() {
             title: "A".into(),
             artists: "B".into(),
             duration_ms: 1000,
+            cover: String::new(),
         }],
         index: 0,
         total: 1,
@@ -488,7 +601,7 @@ fn only_the_host_can_publish() {
         .find(|f| f["t"] == "state")
         .expect("state broadcast");
     assert_eq!(state["state"]["playing"], true);
-    assert_eq!(state["state"]["version"], 1);
+    assert_eq!(state["state"]["position_ms"], 0);
 }
 
 #[test]
@@ -514,9 +627,9 @@ fn listener_join_and_leave_are_broadcast_to_members() {
 }
 
 #[test]
-fn host_loss_freezes_playback_then_times_out() {
+fn host_loss_freezes_playback_and_outlives_the_host_while_watched() {
     let (mut registry, code, host_conn, _, mut _host_rx) = room_with_host("Host");
-    let (_, mut listener_rx) = join_listener(&mut registry, &code, "Guest");
+    let (listener_conn, mut listener_rx) = join_listener(&mut registry, &code, "Guest");
     assert!(registry.control(&code, host_conn, state_frame(true, 5_000)));
     drain(&mut listener_rx);
 
@@ -533,15 +646,18 @@ fn host_loss_freezes_playback_then_times_out() {
     let late = drain(&mut listener_rx);
     assert!(late.iter().all(|f| f["t"] != "closed"));
 
-    // Jump past the grace window.
+    // Past the grace window, but a listener is still here: the room stays
+    // frozen instead of throwing the remaining guests out with the host.
     registry.rooms.get_mut(&code).expect("room").host_deadline =
         Some(Instant::now() - Duration::from_secs(1));
     registry.cleanup();
-    let timeout = drain(&mut listener_rx)
-        .into_iter()
-        .find(|f| f["t"] == "closed")
-        .expect("timeout broadcast");
-    assert_eq!(timeout["reason"], "host_timeout");
+    let late = drain(&mut listener_rx);
+    assert!(late.iter().all(|f| f["t"] != "closed"));
+    assert!(registry.rooms.contains_key(&code));
+
+    // The last listener leaving ends it: nobody is left to hear the room.
+    registry.leave(&code, listener_conn);
+    registry.cleanup();
     assert!(!registry.rooms.contains_key(&code));
 }
 
@@ -719,8 +835,12 @@ fn text_cannot_carry_control_or_bidi_characters() {
     // Bidi override, zero-width joiner, newline and a NUL.
     assert_eq!(printable("a\u{202e}b\u{200d}c\nd\0e", 32), "abcde");
     assert_eq!(printable("abcdef", 3), "abc");
-    // Length is counted in characters, not bytes, so Cyrillic is not cut.
+    // Length is counted in characters, not bytes, so a name is not cut in half.
     assert_eq!(printable("Привет", 6), "Привет");
+    // The queue's caps are bytes, so a long Cyrillic title is cut at 32
+    // characters and never splits one.
+    assert_eq!(printable_bytes("Привет", 6), "При");
+    assert_eq!(printable_bytes("Привет", 12), "Привет");
 }
 
 #[test]
@@ -736,6 +856,31 @@ fn latency_is_clamped_to_something_plausible() {
 }
 
 #[test]
+fn the_state_frame_matches_the_shared_fixture() {
+    let snapshot = Snapshot {
+        track_id: "12345".into(),
+        title: "Город".into(),
+        artists: "Кино".into(),
+        duration_ms: 240_000,
+        playing: true,
+        position_ms: 5_000,
+        updated_at: 1_000,
+        fade_ms: 0,
+        repeat_single: false,
+    };
+    let emitted: serde_json::Value = serde_json::from_str(&frame(&ServerMsg::State {
+        state: snapshot,
+        server_ms: 6_000,
+    }))
+    .expect("state frame is json");
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../fixtures/state_frame.json")).expect("fixture");
+    // The client crate parses this same file, so a field added here and not
+    // there fails both sides instead of silently stopping the sync.
+    assert_eq!(emitted, fixture, "update fixtures/state_frame.json");
+}
+
+#[test]
 fn projected_position_is_capped_by_duration() {
     let snapshot = Snapshot {
         track_id: "1".into(),
@@ -745,7 +890,8 @@ fn projected_position_is_capped_by_duration() {
         playing: true,
         position_ms: 9_000,
         updated_at: 1_000,
-        version: 1,
+        fade_ms: 0,
+        repeat_single: false,
     };
     assert_eq!(projected(&snapshot, 1_500), 9_500);
     assert_eq!(projected(&snapshot, 60_000), 10_000);
@@ -806,6 +952,46 @@ fn a_full_outbox_wakes_the_member_instead_of_losing_a_frame() {
         listener_closed.notified().now_or_never().is_some(),
         "a stuck client must be disconnected, not silently skipped"
     );
+}
+
+#[test]
+fn a_probe_that_changed_nothing_does_not_spend_a_broadcast() {
+    let (mut registry, code, host_conn, _, mut host_rx) = room_with_host("Host");
+    drain(&mut host_rx);
+    registry.record_latency(&code, host_conn, 40);
+    drain(&mut host_rx);
+
+    // Inside the window and below the step: nothing to send, and nothing may
+    // be left pending that `flush_pending` would turn into an empty frame.
+    registry.record_latency(&code, host_conn, 45);
+    registry.flush_pending();
+    let room = registry.rooms.get(&code).expect("room");
+    assert!(
+        !room.pending_latency,
+        "an empty latency frame is not deferred"
+    );
+    assert!(drain(&mut host_rx).iter().all(|f| f["t"] != "latency"));
+
+    // Nothing is stuck pending: the next real change still goes out.
+    registry.rooms.get_mut(&code).expect("room").last_latency =
+        Some(Instant::now() - LATENCY_INTERVAL);
+    registry.record_latency(&code, host_conn, 200);
+    assert!(drain(&mut host_rx).into_iter().any(|f| f["t"] == "latency"));
+}
+
+#[test]
+fn a_socket_that_was_never_a_member_does_not_broadcast() {
+    let (mut registry, code, _host_conn, _, mut host_rx) = room_with_host("Host");
+    let (listener_conn, mut listener_rx) = join_listener(&mut registry, &code, "Guest");
+    drain(&mut host_rx);
+    drain(&mut listener_rx);
+
+    // A replaced host's old socket still reaches `leave`; it must not cost the
+    // room one of its two frames per second.
+    registry.leave(&code, listener_conn + 1_000);
+    assert!(drain(&mut host_rx).is_empty());
+    assert!(drain(&mut listener_rx).is_empty());
+    assert_eq!(registry.rooms.get(&code).expect("room").members.len(), 2);
 }
 
 #[test]
@@ -927,6 +1113,7 @@ fn one_large_frame_is_shared_not_copied_per_listener() {
                 title: long.clone(),
                 artists: long.clone(),
                 duration_ms: 214_000,
+                cover: String::new(),
             })
             .collect(),
         total: MAX_QUEUE_ITEMS as u32,
@@ -1035,10 +1222,12 @@ fn an_empty_room_nobody_uses_is_closed() {
     // Alone, nothing playing, nothing published for the whole window: the room
     // must not hold one of MAX_ROOMS slots.
     let (mut registry, code, _host_conn, _, mut host_rx) = room_with_host("Host");
-    registry.rooms.get_mut(&code).expect("room").last_activity =
-        Instant::now() - IDLE_EMPTY_ROOM;
+    registry.rooms.get_mut(&code).expect("room").last_activity = Instant::now() - IDLE_EMPTY_ROOM;
     registry.cleanup();
-    assert!(!registry.rooms.contains_key(&code), "an unused room must go");
+    assert!(
+        !registry.rooms.contains_key(&code),
+        "an unused room must go"
+    );
     let closed = drain(&mut host_rx)
         .into_iter()
         .find(|f| f["t"] == "closed")
@@ -1048,8 +1237,7 @@ fn an_empty_room_nobody_uses_is_closed() {
     // Playing alone keeps the room: the host is using it.
     let (mut registry, code, host_conn, _, _rx) = room_with_host("Host");
     registry.control(&code, host_conn, state_frame(true, 0));
-    registry.rooms.get_mut(&code).expect("room").last_activity =
-        Instant::now() - IDLE_EMPTY_ROOM;
+    registry.rooms.get_mut(&code).expect("room").last_activity = Instant::now() - IDLE_EMPTY_ROOM;
     registry.cleanup();
     assert!(
         registry.rooms.contains_key(&code),
@@ -1059,8 +1247,7 @@ fn an_empty_room_nobody_uses_is_closed() {
     // So does a listener being in it.
     let (mut registry, code, _host_conn, _, _rx) = room_with_host("Host");
     join_listener(&mut registry, &code, "Guest");
-    registry.rooms.get_mut(&code).expect("room").last_activity =
-        Instant::now() - IDLE_EMPTY_ROOM;
+    registry.rooms.get_mut(&code).expect("room").last_activity = Instant::now() - IDLE_EMPTY_ROOM;
     registry.cleanup();
     assert!(
         registry.rooms.contains_key(&code),

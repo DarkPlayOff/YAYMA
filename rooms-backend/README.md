@@ -90,7 +90,9 @@ changed.
 State is in memory, so run exactly **one replica** — replicas would each have
 their own rooms. A room whose host is alone with nothing playing is closed
 after 10 minutes, so an abandoned room does not hold one of the 512 slots; a
-host that is playing or has listeners keeps it. Health check: `GET /healthz`.
+host that is playing or has listeners keeps it. Losing the host freezes the
+room rather than ending it: it is dropped when its last listener leaves (or
+after 60 seconds if nobody is left to hear it). Health check: `GET /healthz`.
 `PORT`, `MAX_CONNECTIONS` and
 `MAX_MEMORY_MB` are plain environment variables, set per deployment.
 `ALLOWED_ORIGINS` is a comma-separated list of browser origins allowed to open

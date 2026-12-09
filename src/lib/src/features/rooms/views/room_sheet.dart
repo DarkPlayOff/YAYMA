@@ -6,6 +6,8 @@ import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
+import 'package:yayma/src/features/core/utils/track_ids.dart';
+import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
@@ -23,6 +25,21 @@ Future<void> showRoomSheet(BuildContext context) {
     );
   }
   return showDialog<void>(context: context, builder: (_) => const _RoomSheet());
+}
+
+/// Cover of the playing row, taken from the shared window: the queue carries
+/// the host's art, so this works even when the track is not in this device's
+/// own account. Empty when the window has not arrived yet.
+String? _coverOf(RoomQueueDto? queue, String trackId) {
+  // A stopped room has an empty id, which would match any empty row.
+  if (queue == null || trackId.isEmpty) return null;
+  final base = baseTrackId(trackId);
+  for (final item in queue.items) {
+    if (baseTrackId(item.trackId) == base) {
+      return item.coverUrl;
+    }
+  }
+  return null;
 }
 
 class _RoomSheet extends StatelessWidget {
@@ -262,11 +279,13 @@ class _RoomInfo extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      state?.playing == true
-                          ? Icons.graphic_eq_rounded
-                          : Icons.pause_rounded,
-                      color: cs.primary,
+                    // The queue carries the host's art, so the card shows a
+                    // cover even for a track this device cannot resolve. A
+                    // null cover is the normal placeholder, not a gap.
+                    AppCover(
+                      coverUrl: _coverOf(roomQueueSignal(), track.id),
+                      size: 44,
+                      borderRadius: 8,
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -290,11 +309,21 @@ class _RoomInfo extends StatelessWidget {
                         ],
                       ),
                     ),
+                    Icon(
+                      state?.playing == true
+                          ? Icons.graphic_eq_rounded
+                          : Icons.pause_rounded,
+                      size: 20,
+                      color: cs.primary,
+                    ),
                     if (!isHost && drift.abs() >= 100)
-                      Text(
-                        '${drift > 0 ? '+' : ''}$drift мс',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: cs.onSurfaceVariant,
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: Text(
+                          '${drift > 0 ? '+' : ''}$drift мс',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
                         ),
                       ),
                   ],
@@ -313,6 +342,36 @@ class _RoomInfo extends StatelessWidget {
                     title: const Text('Без подтверждения'),
                     subtitle: const Text(
                       'Участники меняют очередь сразу, без вашего согласия',
+                    ),
+                  );
+                },
+              ),
+            ] else ...[
+              // A listener that the system paused (a call, unplugged
+              // headphones) or that paused itself is out of the room until it
+              // presses play; nothing else says so.
+              SignalBuilder(
+                builder: (context) {
+                  if (!roomFollowPausedSignal()) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.pause_circle_outline_rounded,
+                          size: 18,
+                          color: cs.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Вы на паузе — нажмите play, чтобы вернуться в комнату',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   );
                 },

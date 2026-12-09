@@ -92,8 +92,21 @@ pub struct AudioSystem {
     tx: mpsc::Sender<AudioMessage>,
     db: Arc<tokio::sync::Mutex<crate::db::AppDatabase>>,
     context_generation: Arc<AtomicU64>,
+    /// What a room replaced, restored when the room hands the queue back: the
+    /// context, and the player-level modes the room overrides while it is in
+    /// charge.
+    pre_room: Option<PreRoomState>,
     #[cfg(not(any(target_os = "android")))]
     smtc_guards: Vec<AbortOnDrop>,
+}
+
+/// What a room took over, so leaving it can put the player back.
+struct PreRoomState {
+    context: crate::audio::queue::PlaybackContext,
+    shuffled: bool,
+    /// The room mirrors the host's repeat, so this device's own mode has to be
+    /// saved or it would silently change after a room session.
+    repeat: crate::audio::enums::RepeatMode,
 }
 
 impl AudioSystem {
@@ -199,6 +212,7 @@ impl AudioSystem {
             tx: tx.clone(),
             db,
             context_generation: Arc::new(AtomicU64::new(0)),
+            pre_room: None,
             #[cfg(not(any(target_os = "android")))]
             smtc_guards: Vec::new(),
         };
@@ -558,28 +572,29 @@ impl AudioSystem {
         start_paused: bool,
         position: Duration,
     ) {
-        self.load_queue_at(tracks, 0, start_paused, position).await
+        self.load_queue_at(
+            crate::audio::queue::PlaybackContext::Standalone,
+            tracks,
+            0,
+            start_paused,
+            position,
+        )
+        .await
     }
 
     /// Like [`Self::load_standalone`] but starts at `index`, which restoring a
-    /// pre-room queue needs: the saved track is rarely the first one.
+    /// pre-room queue needs: the saved track is rarely the first one. Takes the
+    /// context to keep, so a restored album stays an album.
     async fn load_queue_at(
         &mut self,
+        context: crate::audio::queue::PlaybackContext,
         tracks: im::Vector<Track>,
         index: usize,
         start_paused: bool,
         position: Duration,
     ) {
         let index = index.min(tracks.len().saturating_sub(1));
-        if let Some(track) = self
-            .queue
-            .load(
-                crate::audio::queue::PlaybackContext::Standalone,
-                tracks,
-                index,
-            )
-            .await
-        {
+        if let Some(track) = self.queue.load(context, tracks, index).await {
             self.controller
                 .play_track(track.clone(), start_paused, position, false)
                 .await;
@@ -737,24 +752,75 @@ impl AudioSystem {
             AudioMessage::ToggleMute => self.controller.toggle_mute(),
 
             AudioMessage::PlayTrack(track) => {
+                self.pre_room = None;
                 self.begin_context_change();
                 self.load_standalone(im::Vector::from(vec![track]), false, Duration::ZERO)
                     .await
             }
             AudioMessage::RestoreQueue(tracks, index, was_playing, pos) => {
                 self.begin_context_change();
-                self.load_queue_at(tracks, index, !was_playing, pos).await
+                // The room took the queue over from a real context (album,
+                // playlist, wave) and forced shuffle/repeat to follow the
+                // host; put all three back.
+                let saved = self.pre_room.take();
+                if saved.as_ref().is_some_and(|state| state.shuffled) {
+                    self.queue.set_shuffle(true);
+                }
+                if let Some(state) = saved.as_ref() {
+                    self.queue.set_repeat_mode(state.repeat);
+                }
+                let context = saved
+                    .map_or(crate::audio::queue::PlaybackContext::Standalone, |state| {
+                        state.context
+                    });
+                self.load_queue_at(context, tracks, index, !was_playing, pos)
+                    .await
+            }
+            AudioMessage::RoomLoad(tracks, index, pos, was_playing) => {
+                // First room-driven load: remember what the user was playing
+                // so leaving the room can restore it. Shuffle has to go: the
+                // room's order is the host's, and a local shuffle would put
+                // this listener on a different track than everyone else.
+                if self.pre_room.is_none() {
+                    self.pre_room = Some(PreRoomState {
+                        context: self.queue.with_playback_context(|context| context.clone()),
+                        shuffled: self.signals.is_shuffled.get(),
+                        repeat: self.signals.repeat_mode.get(),
+                    });
+                }
+                self.begin_context_change();
+                self.load_queue_at(
+                    crate::audio::queue::PlaybackContext::Room,
+                    tracks,
+                    index,
+                    !was_playing,
+                    pos,
+                )
+                .await
+            }
+            AudioMessage::RoomQueue(tracks, index) => {
+                // Only while the room owns playback: a published window that
+                // arrives after the user left must not replace their queue.
+                if self.queue.in_room() {
+                    // The window moved, so a parked preheat may now point at a
+                    // track that is no longer next; re-arming is cheap.
+                    self.controller.drop_preheat();
+                    self.queue.sync_window(tracks, index);
+                }
             }
             AudioMessage::RestoreTrack(track, pos, was_playing) => {
+                self.pre_room = None;
                 self.begin_context_change();
                 self.load_standalone(im::Vector::from(vec![track]), !was_playing, pos)
                     .await
             }
             AudioMessage::LoadContext(ctx, tracks, index) => {
+                self.pre_room = None;
                 self.begin_context_change();
                 self.load_context(ctx, tracks, index).await;
             }
             AudioMessage::LoadTracks(tracks) => {
+                self.pre_room = None;
                 self.begin_context_change();
                 self.load_standalone(im::Vector::from(tracks), false, Duration::ZERO)
                     .await
@@ -769,25 +835,25 @@ impl AudioSystem {
             // would desync it from the server-side track stream, so both are
             // disabled in a wave context (desktop-client parity).
             AudioMessage::SetRepeatMode(mode) => {
-                if !self.queue.in_wave() {
+                if !self.queue.in_wave() && !self.queue.in_room() {
                     self.queue.set_repeat_mode(mode);
                     self.persist_setting("repeat_mode", &repeat_mode_key(mode));
                 }
             }
             AudioMessage::SetShuffle(enabled) => {
-                if !self.queue.in_wave() {
+                if !self.queue.in_wave() && !self.queue.in_room() {
                     self.queue.set_shuffle(enabled);
                     self.persist_setting("shuffle_enabled", &enabled);
                 }
             }
             AudioMessage::ToggleShuffle => {
-                if !self.queue.in_wave() {
+                if !self.queue.in_wave() && !self.queue.in_room() {
                     let enabled = self.queue.toggle_shuffle();
                     self.persist_setting("shuffle_enabled", &enabled);
                 }
             }
             AudioMessage::ToggleRepeatMode => {
-                if !self.queue.in_wave() {
+                if !self.queue.in_wave() && !self.queue.in_room() {
                     let mode = self.queue.toggle_repeat_mode();
                     self.persist_setting("repeat_mode", &repeat_mode_key(mode));
                 }
@@ -994,6 +1060,11 @@ impl AudioSystem {
     // Single advance path; reason selects wave_finish+get_next (natural end)
     // vs skip_wave/skip (user skip). Shared tail plays or auto-starts wave.
     async fn advance_queue(&mut self, reason: AdvanceReason) {
+        // The host owns a room's playhead: a local skip would be undone by the
+        // follower on the next tick, so nothing advances and no listen closes.
+        if self.queue.in_room() && matches!(reason, AdvanceReason::Skipped(_)) {
+            return;
+        }
         // Close the outgoing listen first: the position signals still belong
         // to the outgoing track here.
         let end_reason = match reason {
@@ -1036,6 +1107,10 @@ impl AudioSystem {
                     .await;
             }
             self.report_track_start(&next_track, Duration::ZERO, false);
+        } else if self.queue.in_room() {
+            // The published window ended, or a skip was refused: the host owns
+            // the queue, and the next state frame follows shortly. Starting a
+            // wave here would replace the room's queue with this device's own.
         } else {
             // Queue ended, start "My Wave"
             let yandex = self.yandex.clone();

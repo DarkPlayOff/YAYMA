@@ -140,6 +140,11 @@ pub enum PlaybackContext {
     Album(Album),
     Track(Box<Track>),
     Wave(Session),
+    /// A listener following a room: the queue is the host's published window.
+    /// Nothing is topped up, shuffled or repeated locally — the host owns the
+    /// queue — but the queue is real, so gapless, crossfade and the cover
+    /// carousel behave exactly as they do outside a room.
+    Room,
     Standalone,
 }
 
@@ -164,6 +169,7 @@ impl PlaybackContext {
                 None,
             ),
             PlaybackContext::Standalone => ("standalone", None, None),
+            PlaybackContext::Room => ("room", None, None),
         };
         crate::api::models::PlaybackContextDto {
             kind: kind.to_string(),
@@ -379,6 +385,13 @@ impl QueueManager {
         matches!(*self.playback_context.lock(), PlaybackContext::Wave(_))
     }
 
+    /// A listener following a room. Everything queue-policy-related checks
+    /// this: the room decides the order, the repeat mode and the next track,
+    /// so local top-up, repeat and shuffle would fight it.
+    pub fn in_room(&self) -> bool {
+        matches!(*self.playback_context.lock(), PlaybackContext::Room)
+    }
+
     pub fn fetch_finished(&self) -> Arc<Notify> {
         self.fetch.fetch_finished()
     }
@@ -397,9 +410,10 @@ impl QueueManager {
         // Shuffle is a player-level setting (desktop parity): it survives a
         // context switch and is re-applied to the freshly loaded queue below.
         // The wave queue is owned by the rotor session, so it never starts
-        // shuffled.
-        let keep_shuffled =
-            self.signals.is_shuffled() && !matches!(context, PlaybackContext::Wave(_));
+        // shuffled, and a room queue is the host's order, so a local shuffle
+        // would silently desync the listener from everyone else.
+        let keep_shuffled = self.signals.is_shuffled()
+            && !matches!(context, PlaybackContext::Wave(_) | PlaybackContext::Room);
         {
             // Moved, not cloned: the DTO below is all the bridge needs from it.
             let mut guard = self.playback_context.lock();
@@ -452,6 +466,7 @@ impl QueueManager {
 
                 PlaybackContext::Artist(_)
                 | PlaybackContext::Album(_)
+                | PlaybackContext::Room
                 | PlaybackContext::Standalone => {
                     self.signals.set_wave_seeds(Vec::new());
                     Self::install_loaded_queue(
@@ -620,6 +635,12 @@ impl QueueManager {
             self.recreate_wave_session().await;
         }
 
+        // In a room the host owns the queue: repeat-all is ignored (wrapping
+        // the 26-track window would jump somewhere the host never went) and the
+        // playlist is never topped up from this device's account. Repeat-single
+        // still applies, because the room mirrors the host's own setting.
+        let in_room = self.in_room();
+
         if !user_skip && self.signals.repeat_mode() == RepeatMode::Single {
             // The cursor row starts replaying now: a pending remove-debt
             // (advance_in_place) is paid.
@@ -633,7 +654,9 @@ impl QueueManager {
         let queue_len = self.signals.queue().len();
         let is_wave = self.in_wave();
 
-        if fetch_policy::playlist_needs_topup(is_wave, current, queue_len, FETCH_THRESHOLD) {
+        if !in_room
+            && fetch_policy::playlist_needs_topup(is_wave, current, queue_len, FETCH_THRESHOLD)
+        {
             self.trigger_fetch();
         }
 
@@ -643,6 +666,12 @@ impl QueueManager {
 
         if let Some(track) = self.try_advance_or_fetch(current).await {
             return Some(track);
+        }
+
+        if in_room {
+            // End of the window: the next track has not been published yet, so
+            // stopping is correct — the room's state frame follows shortly.
+            return None;
         }
 
         if let Some(wrap) = PlaybackPolicy::repeat_wrap_index(
@@ -656,11 +685,14 @@ impl QueueManager {
     }
 
     pub fn get_previous_track(&mut self) -> Option<Track> {
-        let prev = PlaybackPolicy::prev_index(
-            self.signals.index(),
-            self.signals.queue().len(),
-            self.signals.repeat_mode(),
-        )?;
+        // The host owns the room's playhead: a manual skip would play a row the
+        // follower pulls back on the next tick, so it is refused.
+        if self.in_room() {
+            return None;
+        }
+        let repeat = self.signals.repeat_mode();
+        let prev =
+            PlaybackPolicy::prev_index(self.signals.index(), self.signals.queue().len(), repeat)?;
         // The previous row starts playing: a pending remove-debt is moot.
         self.advance_in_place = false;
         self.advance_to(prev)
@@ -676,6 +708,13 @@ impl QueueManager {
         }
         if let Some(next) = PlaybackPolicy::try_advance(current, queue_len) {
             return self.advance_to(next);
+        }
+
+        // A room queue ends at the published window: waiting on a fetch here
+        // would delay the stop for 5 s and pull tracks of this device's own
+        // account into the host's queue.
+        if self.in_room() {
+            return None;
         }
 
         // Bounded wait: never park the audio actor on a ~30s network fetch.
@@ -923,6 +962,38 @@ impl QueueManager {
         } else {
             self.advance_to(index)
         }
+    }
+
+    /// Replaces the visible queue with the room's published window, keeping
+    /// the current track playing.
+    ///
+    /// This is the whole point of a native room listener: the audio engine is
+    /// not touched, only the list and the cursor move, so the next track is
+    /// known to the gapless preheat and the player can overlap into it. Going
+    /// through [`Self::load`] instead would restart the sound on every host
+    /// change.
+    pub fn sync_window(&mut self, tracks: Vector<Track>, index: usize) {
+        if tracks.is_empty() {
+            return;
+        }
+        // Keep the cursor on the track that is actually playing: the window
+        // slides on the host's boundary, and this device may have advanced
+        // natively a moment earlier. Pointing the cursor at the host's row
+        // while another track plays would preheat the wrong successor and
+        // highlight the wrong row in the UI.
+        let index = self
+            .signals
+            .inner
+            .current_track_id
+            .get()
+            .and_then(|id| tracks.iter().position(|track| track.id == id))
+            .unwrap_or_else(|| index.min(tracks.len() - 1));
+        self.advance_in_place = false;
+        self.signals.set_queue(tracks);
+        self.signals.set_index(index);
+        // The prefetch window follows the new neighbours; the parked preheat is
+        // the caller's business (it may now point at another track).
+        self.update_prefetch_interest();
     }
 
     pub fn clear(&mut self) {
@@ -1334,6 +1405,91 @@ mod tests {
 
     fn standalone(n: usize) -> Vector<Track> {
         (0..n).map(|i| test_track(&format!("t{i}"))).collect()
+    }
+
+    #[tokio::test]
+    async fn a_room_window_replaces_the_queue_in_place() {
+        // The listener's queue is the host's window, not one track: this is
+        // what gives it gapless, crossfade and a cover carousel.
+        let mut q = manager().await;
+        q.load(PlaybackContext::Room, standalone(1), 0).await;
+        assert_eq!(q.signals.queue().len(), 1);
+
+        q.sync_window(standalone(4), 2);
+        assert_eq!(q.signals.queue().len(), 4);
+        assert_eq!(q.signals.index(), 2);
+
+        // A window that slides must not grow or shrink the cursor out of it.
+        q.sync_window(standalone(2), 99);
+        assert_eq!(q.signals.index(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_room_queue_does_not_wrap_or_top_up() {
+        // The host decides what follows; wrapping at the end of the published
+        // window would jump to a track the host never played.
+        let mut q = manager().await;
+        q.load(PlaybackContext::Room, standalone(2), 1).await;
+        q.set_repeat_mode(RepeatMode::All);
+        assert!(q.get_next_track().await.is_none());
+
+        // Outside a room the very same setup wraps, so the guard is what makes
+        // the difference — not the queue ending.
+        q.load(PlaybackContext::Standalone, standalone(2), 1).await;
+        q.set_repeat_mode(RepeatMode::All);
+        assert_eq!(q.get_next_track().await.unwrap().id, "t0");
+    }
+
+    #[tokio::test]
+    async fn a_room_refuses_a_manual_skip_and_previous() {
+        // The host owns the playhead: a local skip plays a row the follower
+        // pulls back a second later, and a previous at the window's start has
+        // nowhere to go.
+        let mut q = manager().await;
+        q.load(PlaybackContext::Room, standalone(3), 1).await;
+        assert!(q.get_previous_track().is_none());
+        assert_eq!(q.signals.index(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_sliding_window_keeps_the_cursor_on_the_playing_track() {
+        // The host's window slides on the host's boundary, and this device may
+        // have advanced a moment earlier. Pointing the cursor at the host's row
+        // would preheat the wrong successor and highlight the wrong row.
+        let mut q = manager().await;
+        q.load(PlaybackContext::Room, standalone(3), 0).await;
+
+        // This device already moved on to t1...
+        q.signals.inner.set_current_track(Some(test_track("t1")));
+        // ...while the host's window still says index 0.
+        q.sync_window(standalone(3), 0);
+        assert_eq!(q.signals.index(), 1);
+
+        // A track that left the window falls back to the host's index.
+        q.signals.inner.set_current_track(Some(test_track("gone")));
+        q.sync_window(standalone(3), 2);
+        assert_eq!(q.signals.index(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_room_repeat_single_replays_instead_of_advancing() {
+        // The room mirrors the host's repeat-single, so the listener must
+        // replay the same track — advancing would leave it a track ahead.
+        let mut q = manager().await;
+        q.load(PlaybackContext::Room, standalone(3), 0).await;
+        q.set_repeat_mode(RepeatMode::Single);
+        assert_eq!(q.get_next_track().await.unwrap().id, "t0");
+    }
+
+    #[tokio::test]
+    async fn a_room_queue_keeps_the_pref_of_the_next_track() {
+        // Gapless needs the successor visible in the queue: preheat peeks it.
+        let mut q = manager().await;
+        q.load(PlaybackContext::Room, standalone(3), 0).await;
+        assert_eq!(
+            q.peek_gapless_next().map(|track| track.id),
+            Some("t1".to_string())
+        );
     }
 
     #[tokio::test]

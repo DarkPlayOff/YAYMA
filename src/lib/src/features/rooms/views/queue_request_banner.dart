@@ -22,7 +22,9 @@ class RoomQueueRequestBanner extends StatelessWidget {
         }
         return Center(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            // Sitting in the layout now, not floating over a page: a little
+            // vertical padding is what keeps it off the page header below.
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: _Banner(request: requests.first, extra: requests.length - 1),
           ),
         );

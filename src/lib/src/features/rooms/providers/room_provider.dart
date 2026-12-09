@@ -58,10 +58,8 @@ final FlutterSignal<List<RoomQueueRequestDto>> roomQueueRequestsSignal = signal(
   const [],
 );
 
-/// Result of this device's last queue edit: `true` applied, `false` rejected.
-/// Cleared by the UI once shown.
-final FlutterSignal<bool?> roomQueueResultSignal = signal(null);
-
+/// Verdict on this device's last queue edit is shown as a notification, not a
+/// signal: nothing else needs the value.
 final FlutterComputed<bool> roomActiveSignal = computed(
   () => roomSessionSignal.value != null,
 );
@@ -97,10 +95,14 @@ void _onRoomEvent(RoomEvent event) {
       field2: final members,
       field3: final state,
     ):
+      // A join replaces the previous room entirely: `start_session` on the Rust
+      // side stops it without emitting `Closed`, so anything left from the old
+      // room (queue, requests, pings) must go now instead of showing until the
+      // new host publishes.
+      _resetRoom();
       roomSessionSignal.value = (code: code, role: role);
       roomMembersSignal.value = members;
-      if (state != null) roomStateSignal.value = state;
-      roomDriftSignal.value = 0;
+      roomStateSignal.value = state;
     case RoomEvent_State(field0: final state):
       roomStateSignal.value = state;
     case RoomEvent_Members(field1: final members):
@@ -130,7 +132,9 @@ void _onRoomEvent(RoomEvent event) {
         request,
       ];
     case RoomEvent_QueueResolved(field0: final accepted):
-      roomQueueResultSignal.value = accepted;
+      // Nothing else shows the verdict: a listener whose edit was refused (or
+      // could not be applied) would just see the queue stay as it was.
+      if (!accepted) showAppWarning('Изменение очереди не применилось');
     case RoomEvent_Closed(field0: final reason):
       _resetRoom();
       if (reason.isNotEmpty) showAppWarning(reason);
@@ -146,7 +150,6 @@ void _resetRoom() {
   roomFollowPausedSignal.value = false;
   roomQueueSignal.value = null;
   roomQueueRequestsSignal.value = const [];
-  roomQueueResultSignal.value = null;
 }
 
 /// Host-only: listeners' queue edits apply without approval.
