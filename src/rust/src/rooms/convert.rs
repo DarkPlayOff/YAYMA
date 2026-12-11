@@ -2,35 +2,36 @@
 
 use super::*;
 
-pub(super) fn to_snapshot(snapshot: &proto::Snapshot) -> RoomSnapshotDto {
-    RoomSnapshotDto {
-        track: (!snapshot.track_id.is_empty()).then(|| RoomTrackDto {
-            id: snapshot.track_id.clone(),
-            title: snapshot.title.clone(),
-            artists: snapshot.artists.clone(),
-            duration_ms: snapshot.duration_ms,
-        }),
-        playing: snapshot.playing,
-        position_ms: snapshot.position_ms.min(u32::MAX as u64) as u32,
-        updated_at: snapshot.updated_at,
+impl From<&proto::Snapshot> for RoomSnapshotDto {
+    fn from(snapshot: &proto::Snapshot) -> Self {
+        Self {
+            track: (!snapshot.track_id.is_empty()).then(|| RoomTrackDto {
+                id: snapshot.track_id.clone(),
+                title: snapshot.title.clone(),
+                artists: snapshot.artists.clone(),
+                duration_ms: snapshot.duration_ms,
+            }),
+            playing: snapshot.playing,
+            position_ms: snapshot.position_ms.min(u32::MAX as u64) as u32,
+            updated_at: snapshot.updated_at,
+        }
     }
 }
 
-pub(super) fn to_members(members: Vec<proto::Member>) -> Vec<RoomMemberDto> {
-    members
-        .into_iter()
-        .map(|member| RoomMemberDto {
+impl From<&proto::Member> for RoomMemberDto {
+    fn from(member: &proto::Member) -> Self {
+        Self {
             id: member.id.to_string(),
-            name: member.name,
+            name: member.name.clone(),
             is_host: member.is_host,
             avatar_url: member.avatar_id.as_deref().map(avatar_url),
-        })
-        .collect()
+        }
+    }
 }
 
 /// Yandex serves every account avatar from this one host, so the room only
 /// carries the id and each client rebuilds the URL locally.
-pub(super) fn avatar_url(avatar_id: &str) -> String {
+fn avatar_url(avatar_id: &str) -> String {
     format!("https://avatars.mds.yandex.net/get-yapic/{avatar_id}/islands-200")
 }
 
@@ -53,48 +54,49 @@ pub(super) fn avatar_id_from_url(url: &str) -> Option<&str> {
     valid.then_some(id)
 }
 
-pub(super) fn to_queue(queue: proto::QueueState) -> RoomQueueDto {
-    RoomQueueDto {
-        items: queue
-            .items
-            .into_iter()
-            .map(|item| RoomQueueItemDto {
-                track_id: item.track_id,
-                title: item.title,
-                artists: item.artists,
-                duration_ms: item.duration_ms,
-                cover_url: (!item.cover.is_empty()).then_some(item.cover),
-            })
-            .collect(),
-        index: queue.index,
-        start: queue.start,
-        total: queue.total,
-        open_edit: queue.open_edit,
-    }
-}
-
-pub(super) fn to_op_dto(op: proto::QueueOp) -> RoomQueueOpDto {
-    match op {
-        proto::QueueOp::Add { item } => RoomQueueOpDto::Add(RoomQueueItemDto {
-            track_id: item.track_id,
-            title: item.title,
-            artists: item.artists,
+impl From<&proto::QueueItem> for RoomQueueItemDto {
+    fn from(item: &proto::QueueItem) -> Self {
+        Self {
+            track_id: item.track_id.clone(),
+            title: item.title.clone(),
+            artists: item.artists.clone(),
             duration_ms: item.duration_ms,
-            cover_url: (!item.cover.is_empty()).then_some(item.cover),
-        }),
-        proto::QueueOp::Remove { track_id } => RoomQueueOpDto::Remove(track_id),
-        proto::QueueOp::Move { track_id, to } => RoomQueueOpDto::Move(track_id, to),
+            // The server strips a cover it does not trust; that must land as
+            // placeholder art rather than an empty string the UI tries to load.
+            cover_url: (!item.cover.is_empty()).then(|| item.cover.clone()),
+        }
     }
 }
 
-pub(super) fn to_latency(entries: Vec<proto::Latency>) -> Vec<RoomLatencyDto> {
-    entries
-        .into_iter()
-        .map(|entry| RoomLatencyDto {
+impl From<&proto::QueueState> for RoomQueueDto {
+    fn from(queue: &proto::QueueState) -> Self {
+        Self {
+            items: queue.items.iter().map(Into::into).collect(),
+            index: queue.index,
+            start: queue.start,
+            total: queue.total,
+            open_edit: queue.open_edit,
+        }
+    }
+}
+
+impl From<&proto::QueueOp> for RoomQueueOpDto {
+    fn from(op: &proto::QueueOp) -> Self {
+        match op {
+            proto::QueueOp::Add { item } => RoomQueueOpDto::Add(item.into()),
+            proto::QueueOp::Remove { track_id } => RoomQueueOpDto::Remove(track_id.clone()),
+            proto::QueueOp::Move { track_id, to } => RoomQueueOpDto::Move(track_id.clone(), *to),
+        }
+    }
+}
+
+impl From<proto::Latency> for RoomLatencyDto {
+    fn from(entry: proto::Latency) -> Self {
+        Self {
             id: entry.id.to_string(),
             ping_ms: entry.ms,
-        })
-        .collect()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -145,7 +147,7 @@ mod tests {
         // The cover travels in the frame, so a listener draws the host's art
         // even for a track its own account cannot resolve — no lookup, no
         // delay, no placeholder flash.
-        let queue = to_queue(proto::QueueState {
+        let state = proto::QueueState {
             items: vec![
                 proto::QueueItem {
                     track_id: "1:42".into(),
@@ -161,7 +163,8 @@ mod tests {
             start: 0,
             total: 2,
             open_edit: false,
-        });
+        };
+        let queue = RoomQueueDto::from(&state);
 
         assert_eq!(
             queue.items[0].cover_url.as_deref(),
@@ -185,9 +188,9 @@ mod tests {
             fade_ms: 0,
             repeat_single: false,
         };
-        assert!(to_snapshot(&snapshot).track.is_none());
+        assert!(RoomSnapshotDto::from(&snapshot).track.is_none());
 
         snapshot.track_id = "7".into();
-        assert!(to_snapshot(&snapshot).track.is_some());
+        assert!(RoomSnapshotDto::from(&snapshot).track.is_some());
     }
 }

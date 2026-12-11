@@ -8,7 +8,7 @@ use super::*;
 
 pub(super) const JOIN_TIMEOUT: Duration = Duration::from_secs(20);
 
-pub(super) struct Session {
+struct Session {
     id: u64,
     shutdown: watch::Sender<bool>,
     /// Queue edits and approvals from the UI thread, pre-serialized so the
@@ -29,29 +29,73 @@ pub(super) struct Session {
 
 /// What the user was playing before the room took over, so leaving restores it
 /// instead of leaving an empty player.
-pub(super) struct SavedQueue {
+struct SavedQueue {
     tracks: im::Vector<crate::api::models::Track>,
     index: usize,
     position_ms: u64,
     playing: bool,
 }
 
-pub(super) static SINK: OnceLock<StdMutex<Option<crate::frb_generated::StreamSink<RoomEvent>>>> =
-    OnceLock::new();
-pub(super) static SESSION: OnceLock<StdMutex<Option<Session>>> = OnceLock::new();
-/// The user's queue from before the room, captured on the first room-driven
-/// load and restored on leave.
-pub(super) static PRE_ROOM: OnceLock<StdMutex<Option<SavedQueue>>> = OnceLock::new();
+/// Everything the UI thread and the socket task share about the live session.
+/// One lock, so a session's flags are set and cleared together with the
+/// session itself.
+struct State {
+    /// Counts sessions up, so each gets an id a task outlived by its
+    /// replacement can be checked against.
+    sessions: u64,
+    /// While set, [`sync_to_room`] leaves the local player alone: an audio
+    /// interruption (a call, unplugged headphones) paused a listener, and the
+    /// 1 s tick must not resume over it. Cleared when the interruption ends,
+    /// the listener resumes from a media key, or the room session stops.
+    follow_paused: bool,
+    /// Bumped whenever following is paused, so a resume from before the system
+    /// pause landed cannot be mistaken for the listener asking to rejoin.
+    follow_gen: u64,
+    /// Whether this session follows the room. Only a listener does, and only a
+    /// listener's pause has to suspend following.
+    listener: bool,
+    /// Host's switch: listeners' queue edits apply without approval.
+    open_edit: bool,
+    session: Option<Session>,
+    /// The user's queue from before the room, captured on the first
+    /// room-driven load and restored on leave.
+    pre_room: Option<SavedQueue>,
+}
 
-pub(super) fn pre_room_slot() -> &'static StdMutex<Option<SavedQueue>> {
-    PRE_ROOM.get_or_init(|| StdMutex::new(None))
+static STATE: StdMutex<State> = StdMutex::new(State {
+    sessions: 0,
+    follow_paused: false,
+    follow_gen: 0,
+    listener: false,
+    open_edit: false,
+    session: None,
+    pre_room: None,
+});
+
+/// The Dart side's subscription. Kept apart from [`STATE`]: events are sent
+/// while no session lock is held, and a failed send drops the sink.
+static SINK: StdMutex<Option<crate::frb_generated::StreamSink<RoomEvent>>> = StdMutex::new(None);
+
+/// Replaces the stream. The Dart side resubscribes after a re-login, and the
+/// previous subscription is cancelled, so the old sink cannot be reused.
+pub fn set_event_sink(sink: crate::frb_generated::StreamSink<RoomEvent>) {
+    *SINK.lock() = Some(sink);
+}
+
+pub(super) fn emit(event: RoomEvent) {
+    let mut sink = SINK.lock();
+    if let Some(current) = sink.as_ref()
+        && current.add(event).is_err()
+    {
+        *sink = None;
+    }
 }
 
 /// Remembers the local queue the first time the room replaces it. Later room
 /// tracks must not overwrite this: it is the pre-room state.
 pub(super) fn capture_pre_room(signals: &crate::audio::signals::AudioSignals) {
-    let mut slot = pre_room_slot().lock();
-    if slot.is_some() {
+    let mut state = STATE.lock();
+    if state.pre_room.is_some() {
         return;
     }
     let index = signals.queue_index.get();
@@ -59,7 +103,7 @@ pub(super) fn capture_pre_room(signals: &crate::audio::signals::AudioSignals) {
     if tracks.is_empty() {
         return;
     }
-    *slot = Some(SavedQueue {
+    state.pre_room = Some(SavedQueue {
         tracks,
         index,
         position_ms: signals.position_ms.get(),
@@ -67,59 +111,23 @@ pub(super) fn capture_pre_room(signals: &crate::audio::signals::AudioSignals) {
     });
 }
 
-pub(super) static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-/// While set, [`sync_to_room`] leaves the local player alone: an audio
-/// interruption (a call, unplugged headphones) paused a listener, and the
-/// 1 s tick must not resume over it. Cleared when the interruption ends, the
-/// listener resumes from a media key, or the room session stops.
-pub(super) static FOLLOW_PAUSED: AtomicBool = AtomicBool::new(false);
-/// Bumped whenever following is paused, so a resume from before the system
-/// pause landed cannot be mistaken for the listener asking to rejoin.
-pub(super) static FOLLOW_GEN: AtomicU64 = AtomicU64::new(0);
-/// Whether this session follows the room. Only a listener does, and only a
-/// listener's pause has to suspend following.
-pub(super) static LISTENER: AtomicBool = AtomicBool::new(false);
-/// Host's switch: listeners' queue edits apply without approval.
-pub(super) static OPEN_EDIT: AtomicBool = AtomicBool::new(false);
-
-pub(super) fn sink_slot() -> &'static StdMutex<Option<crate::frb_generated::StreamSink<RoomEvent>>>
-{
-    SINK.get_or_init(|| StdMutex::new(None))
-}
-
-/// Replaces the stream. The Dart side resubscribes after a re-login, and the
-/// previous subscription is cancelled, so the old sink cannot be reused.
-pub fn set_event_sink(sink: crate::frb_generated::StreamSink<RoomEvent>) {
-    *sink_slot().lock() = Some(sink);
-}
-
-pub(super) fn emit(event: RoomEvent) {
-    let mut guard = sink_slot().lock();
-    if let Some(sink) = guard.as_ref()
-        && sink.add(event).is_err()
-    {
-        *guard = None;
-    }
-}
-
-pub(super) fn session_slot() -> &'static StdMutex<Option<Session>> {
-    SESSION.get_or_init(|| StdMutex::new(None))
-}
-
 /// Stops the live session, restoring the user's crossfade and repeat settings.
 /// `id` guards against a late task clearing the session that replaced it.
 pub(super) fn stop_session(id: Option<u64>) {
-    let mut guard = session_slot().lock();
-    let Some(current) = guard.as_ref() else {
+    let mut state = STATE.lock();
+    let Some(current) = state.session.as_ref() else {
         return;
     };
     if id.is_some_and(|id| id != current.id) {
         return;
     }
-    let session = guard.take().expect("checked above");
-    FOLLOW_PAUSED.store(false, Ordering::SeqCst);
-    LISTENER.store(false, Ordering::SeqCst);
-    OPEN_EDIT.store(false, Ordering::SeqCst);
+    state.follow_paused = false;
+    state.listener = false;
+    state.open_edit = false;
+    let session = state.session.take().expect("checked above");
+    let saved = state.pre_room.take();
+    drop(state);
+
     let _ = session.shutdown.send(true);
     session
         .ctx
@@ -135,7 +143,7 @@ pub(super) fn stop_session(id: Option<u64>) {
 
     // Put the user's own queue back: the room replaced it, and leaving an
     // empty player would look like data loss.
-    if let Some(saved) = pre_room_slot().lock().take() {
+    if let Some(saved) = saved {
         let tx = session.ctx.audio.tx.clone();
         session.runtime.spawn(async move {
             let _ = tx
@@ -160,16 +168,28 @@ pub fn leave() {
 pub fn set_follow_paused(paused: bool) {
     // Only a listener follows the room, so a pause on the host (or outside any
     // room) has nothing to suspend.
-    if !LISTENER.load(Ordering::SeqCst) {
-        return;
-    }
-    let was = FOLLOW_PAUSED.swap(paused, Ordering::SeqCst);
-    if paused && !was {
-        FOLLOW_GEN.fetch_add(1, Ordering::SeqCst);
-    }
-    if was != paused {
+    let changed = {
+        let mut state = STATE.lock();
+        if !state.listener {
+            return;
+        }
+        let was = state.follow_paused;
+        state.follow_paused = paused;
+        if paused && !was {
+            state.follow_gen += 1;
+        }
+        was != paused
+    };
+    if changed {
         emit(RoomEvent::FollowPaused(paused));
     }
+}
+
+/// The interruption generation while following is suspended, `None` while the
+/// listener follows the room.
+pub(super) fn follow_hold() -> Option<u64> {
+    let state = STATE.lock();
+    state.follow_paused.then_some(state.follow_gen)
 }
 
 /// A listener that the system paused wants back in the room when the player
@@ -181,10 +201,19 @@ pub(super) fn follow_resumed(playing: bool, observed_gen: Option<u64>, current_g
     playing && observed_gen == Some(current_gen)
 }
 
+/// Records whether this session follows the room. Set by the socket task on join.
+pub(super) fn set_listener(listener: bool) {
+    STATE.lock().listener = listener;
+}
+
 /// Host-only switch: when `open` is true, listeners' queue edits apply without
 /// approval. Travels to the room with the next queue publish.
 pub fn set_open_edit(open: bool) {
-    OPEN_EDIT.store(open, Ordering::SeqCst);
+    STATE.lock().open_edit = open;
+}
+
+pub(super) fn open_edit() -> bool {
+    STATE.lock().open_edit
 }
 
 /// What the socket task does with a message from the UI: either forward a
@@ -199,11 +228,7 @@ pub(super) fn send_from_ui(msg: &proto::ClientMsg<'_>) -> bool {
     let Ok(text) = serde_json::to_string(msg) else {
         return false;
     };
-    let guard = session_slot().lock();
-    let Some(session) = guard.as_ref() else {
-        return false;
-    };
-    session.out.send(Outgoing::Frame(text)).is_ok()
+    send_to_session(Outgoing::Frame(text))
 }
 
 pub fn queue_op(op: proto::QueueOp) -> bool {
@@ -218,11 +243,17 @@ pub fn queue_op(op: proto::QueueOp) -> bool {
 /// no Tokio runtime (`tokio::spawn` panics there and the panic restarts the
 /// room, dropping the pending edit).
 pub fn resolve_queue(id: u64, accept: bool) -> bool {
-    let guard = session_slot().lock();
-    let Some(session) = guard.as_ref() else {
+    send_to_session(Outgoing::Resolve { id, accept })
+}
+
+/// Hands a message to the live session's socket task. Returns false when no
+/// session is live.
+fn send_to_session(message: Outgoing) -> bool {
+    let state = STATE.lock();
+    let Some(session) = state.session.as_ref() else {
         return false;
     };
-    session.out.send(Outgoing::Resolve { id, accept }).is_ok()
+    session.out.send(message).is_ok()
 }
 
 /// Joins (or creates, when `code` is empty) a room and returns the share
@@ -240,7 +271,6 @@ pub async fn join(
     }
     stop_session(None);
 
-    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
     // Remembered so leaving restores this device's own transition; while the
     // room is live the listener takes the host's value from each state frame.
     let crossfade_ms = ctx.audio.signals.crossfade_ms.get();
@@ -248,28 +278,36 @@ pub async fn join(
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (out_tx, out_rx) = mpsc::unbounded_channel();
-    *session_slot().lock() = Some(Session {
-        id,
-        shutdown: shutdown_tx,
-        out: out_tx,
-        crossfade_ms,
-        repeat_mode,
-        runtime: tokio::runtime::Handle::current(),
-        ctx: ctx.clone(),
-    });
+    let id = {
+        let mut state = STATE.lock();
+        state.sessions += 1;
+        let id = state.sessions;
+        state.session = Some(Session {
+            id,
+            shutdown: shutdown_tx,
+            out: out_tx,
+            crossfade_ms,
+            repeat_mode,
+            runtime: tokio::runtime::Handle::current(),
+            ctx: ctx.clone(),
+        });
+        id
+    };
 
     let (ack_tx, ack_rx) = oneshot::channel();
     tokio::spawn(run(
         ctx.clone(),
-        id,
-        url,
-        code.trim().to_string(),
-        name,
-        avatar_url
-            .as_deref()
-            .and_then(avatar_id_from_url)
-            .unwrap_or_default()
-            .to_string(),
+        Room {
+            id,
+            url,
+            code: code.trim().to_string(),
+            name,
+            avatar_id: avatar_url
+                .as_deref()
+                .and_then(avatar_id_from_url)
+                .unwrap_or_default()
+                .to_string(),
+        },
         shutdown_rx,
         out_rx,
         ack_tx,
