@@ -3471,12 +3471,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "urlencoding"
-version = "2.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
-
-[[package]]
 name = "utf8_iter"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3943,9 +3937,8 @@ checksum = "2f45bb2c13fec6a6cb4c0f76a7e94839e110a14ec803ec2940777a94c347bc52"
 
 [[package]]
 name = "yandex-music"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d64a88f745de9d60f355d86ac2f1b16672a71d1d04f631c94e28dac6486a4840"
+version = "0.8.0"
+source = "git+https://github.com/DarkPlayOff/yandex-music-rs?branch=master#b5730ece173deaa9f2de889c3179b72378d6ab4d"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3956,6 +3949,7 @@ dependencies = [
  "serde-xml-rs",
  "serde_json",
  "sha2",
+ "tokio",
  "url",
 ]
 
@@ -3996,7 +3990,6 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
- "urlencoding",
  "wayclip-global-hotkey",
  "windows",
  "yandex-music",

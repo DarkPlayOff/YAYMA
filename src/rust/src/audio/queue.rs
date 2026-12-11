@@ -5,7 +5,6 @@ use crate::audio::progress::TrackProgress;
 use crate::audio::stream_manager::StreamManager;
 use crate::http::ApiService;
 use crate::util::reactive::Signal;
-use crate::util::track::extract_ids;
 use im::Vector;
 use parking_lot::Mutex;
 use std::collections::VecDeque;
@@ -440,7 +439,7 @@ impl QueueManager {
                     let all_track_ids = playlist
                         .tracks
                         .as_ref()
-                        .map(extract_ids)
+                        .map(|tracks| tracks.track_ids())
                         .unwrap_or_default();
 
                     // `tracks` is the fetched prefix; keep the full prefix so

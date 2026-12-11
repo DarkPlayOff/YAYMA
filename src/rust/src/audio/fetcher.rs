@@ -1,4 +1,4 @@
-use crate::http::{ApiService, SessionExt};
+use crate::http::ApiService;
 use crate::util::reactive::Signal;
 use chrono::Utc;
 use im::Vector;

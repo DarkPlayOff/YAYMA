@@ -1,5 +1,4 @@
 use super::*;
-use crate::util::track::CleanId;
 use yandex_music::api::{
     album::{add_liked_album::AddLikedAlbumOptions, remove_liked_album::RemoveLikedAlbumOptions},
     artist::{
@@ -7,6 +6,7 @@ use yandex_music::api::{
         remove_disliked_artist::RemoveDislikedArtistOptions,
         remove_liked_artist::RemoveLikedArtistOptions,
     },
+    collection::sync_liked_tracks::{LikedTracksSync as LibrarySync, SyncLikedTracksOptions},
     playlist::{
         add_liked_playlist::AddLikedPlaylistOptions,
         remove_liked_playlist::RemoveLikedPlaylistOptions,
@@ -112,101 +112,29 @@ impl ApiService {
     pub async fn fetch_disliked_ids(&self) -> Result<Vec<String>> {
         let opts = GetDislikedTracksOptions::new(self.user_id);
         let library = self.client.get_disliked_tracks(&opts).await?;
-
-        let mut tracks = library.tracks;
-        sort_disliked_tracks(&mut tracks);
-
-        Ok(tracks
-            .into_iter()
-            .map(|t| t.id.to_base_id().to_string())
-            .collect())
+        Ok(library.track_ids_newest_first())
     }
 
     /// Revision-gated collection sync for liked tracks (mirrors the official
     /// desktop client): with a known `revision` the server answers
-    /// `likedTracks: {info: {...}}` with **no `values`** when nothing changed
-    /// (verified against the real API); the official client guards on exactly
-    /// that shape. The bundled `yandex-music` crate instead requires `values`
-    /// in every present section, so this parses the response here and reports
-    /// `Unchanged` itself. Missing storage revision (`None`) sends
-    /// `allValuesRequired: true` for the full snapshot.
+    /// `likedTracks: {info: {...}}` with **no `values`** when nothing changed,
+    /// which the client reports as `Unchanged`.
     pub async fn sync_liked_tracks_collection(
         &self,
         revision: Option<u64>,
     ) -> Result<LikedTracksSync> {
-        let option = match revision {
-            Some(rev) => serde_json::json!({ "revision": rev }),
-            None => serde_json::json!({ "allValuesRequired": true }),
-        };
-        let body = serde_json::json!({ "likedTracks": option });
-        let response: serde_json::Value = send_with_retry(|| {
-            self.client
-                .inner
-                .post(format!("{API_NET}/collection/sync"))
-                .json(&body)
-        })
-        .await?
-        .json()
-        .await?;
-
-        let section = &response["result"]["values"]["likedTracks"];
-        let revision = section["info"]["revision"].as_u64();
-
-        // Current revision: section is present but has no `values` key.
-        let Some(values) = section.get("values") else {
-            return Ok(LikedTracksSync::Unchanged);
-        };
-        let revision =
-            revision.ok_or("likedTracks section carries no info.revision despite `values`")?;
-
-        let parse_ids = |key: &str| -> Vec<String> {
-            values[key]
-                .as_array()
-                .map(|rows| {
-                    rows.iter()
-                        .filter_map(|row| match &row["trackId"] {
-                            serde_json::Value::String(id) => Some(id.clone()),
-                            serde_json::Value::Number(n) => Some(n.to_string()),
-                            _ => None,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-
-        Ok(LikedTracksSync::Changed {
-            revision,
-            liked_track_ids: parse_ids("liked"),
-            disliked_track_ids: parse_ids("disliked"),
-        })
-    }
-}
-
-/// Newest dislike first; the id tie-break keeps equal timestamps stable, so the
-/// list does not reshuffle between refreshes when two tracks were disliked in
-/// the same second (or the server drops the sub-second precision).
-fn sort_disliked_tracks(tracks: &mut [yandex_music::model::track::PartialTrack]) {
-    tracks.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then_with(|| a.id.cmp(&b.id)));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn disliked_tracks_sort_newest_first_and_stable_on_ties() {
-        let mut tracks: Vec<yandex_music::model::track::PartialTrack> =
-            serde_json::from_value(json!([
-                {"id": 3, "timestamp": "2026-01-01T00:00:00+00:00"},
-                {"id": 1, "timestamp": "2026-03-01T00:00:00+00:00"},
-                {"id": 2, "timestamp": "2026-01-01T00:00:00+00:00"},
-            ]))
-            .unwrap();
-
-        sort_disliked_tracks(&mut tracks);
-
-        let ids: Vec<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["1", "2", "3"]);
+        let options = SyncLikedTracksOptions { revision };
+        match self.client.sync_liked_tracks(&options).await? {
+            LibrarySync::Unchanged { .. } => Ok(LikedTracksSync::Unchanged),
+            LibrarySync::Changed {
+                revision,
+                liked,
+                disliked,
+            } => Ok(LikedTracksSync::Changed {
+                revision,
+                liked_track_ids: liked.into_iter().map(|t| t.track_id).collect(),
+                disliked_track_ids: disliked.into_iter().map(|t| t.track_id).collect(),
+            }),
+        }
     }
 }

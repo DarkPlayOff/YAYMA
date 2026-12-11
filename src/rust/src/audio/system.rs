@@ -7,7 +7,7 @@ use crate::{
         queue::QueueManager, queue::as_wave_seed, signals::AudioSignals, state::SystemState,
         stream_manager::StreamManager, yandex::YandexProvider,
     },
-    http::{ApiService, LikedTracksSync, SessionExt},
+    http::{ApiService, LikedTracksSync},
 };
 
 #[cfg(not(any(target_os = "android")))]

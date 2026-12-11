@@ -11,7 +11,7 @@ crate-type = ["cdylib", "staticlib"]
 [dependencies]
 
 # Core
-yandex-music = "0.7.0"
+yandex-music = { git = "https://github.com/DarkPlayOff/yandex-music-rs", branch = "master" }
 flutter_rust_bridge = { version = "=2.13.0" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "fs"] }
 reqwest = { version = "0.13.5", default-features = false, features = [
@@ -61,7 +61,6 @@ rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"
 
 parking_lot = "0.13"
 foldhash = "0.2.0"
-urlencoding = "2.1.3"
 lofty = "0.25.1"
 bytes = "1.12.1"
 regex = "1.13.1"

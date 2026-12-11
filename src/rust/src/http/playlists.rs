@@ -1,30 +1,15 @@
 use super::*;
-use crate::util::track::{CleanId, extract_ids};
+use crate::util::track::CleanId;
 use yandex_music::api::playlist::{
     change_playlist_visibility::ChangePlaylistVisibilityOptions,
-    create_playlist::CreatePlaylistOptions, delete_playlist::DeletePlaylistOptions,
-    get_all_playlists::GetAllPlaylistsOptions, get_playlists::GetPlaylistsOptions,
+    change_relative::{ChangeRelativeOptions, PlaylistChange},
+    create_playlist::CreatePlaylistOptions,
+    delete_playlist::DeletePlaylistOptions,
+    get_all_playlists::GetAllPlaylistsOptions,
+    get_playlists::GetPlaylistsOptions,
     rename_playlist::RenamePlaylistOptions,
 };
-use yandex_music::model::playlist::{Playlist, PlaylistTracks};
-
-/// `diff` field of `POST /users/{uid}/playlists/{kind}/change-relative`.
-///
-/// Hand-built rather than the crate's `Diff`: its `TrackShort` always
-/// serializes `albumId: null`, which the server answers with `400 validate` for
-/// a track without an album (an upload). Neither op needs the album, and
-/// `delete` takes no track list at all.
-fn insert_diff(at: usize, track_id: &str) -> serde_json::Value {
-    serde_json::json!({
-        "op": "insert",
-        "at": at,
-        "tracks": [{ "id": track_id.to_base_id() }],
-    })
-}
-
-fn delete_diff(from: usize) -> serde_json::Value {
-    serde_json::json!({ "op": "delete", "from": from, "to": from + 1 })
-}
+use yandex_music::model::playlist::{Playlist, PlaylistTracks, modify::Diff};
 
 /// Index of [track_id] in the playlist's current track list, preferring
 /// [prefer] when that entry is the same track (a playlist may hold it twice).
@@ -36,7 +21,7 @@ fn playlist_track_index(
     track_id: &str,
     prefer: Option<usize>,
 ) -> Option<usize> {
-    let ids = extract_ids(tracks?);
+    let ids = tracks?.track_ids();
     let matches = |id: &String| id.as_str().to_base_id() == track_id.to_base_id();
     if prefer.is_some_and(|i| ids.get(i).is_some_and(matches)) {
         return prefer;
@@ -50,8 +35,8 @@ fn track_delete_diff(
     tracks: Option<&PlaylistTracks>,
     track_id: &str,
     prefer: Option<usize>,
-) -> Option<serde_json::Value> {
-    playlist_track_index(tracks, track_id, prefer).map(delete_diff)
+) -> Option<Diff> {
+    playlist_track_index(tracks, track_id, prefer).map(Diff::delete)
 }
 
 impl ApiService {
@@ -104,26 +89,10 @@ impl ApiService {
         kinds: &[u32],
         track_id: &str,
     ) -> Result<Vec<u32>> {
-        if kinds.is_empty() {
-            return Ok(Vec::new());
-        }
-        let kinds_param = kinds
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        let url = format!(
-            "{API_RU}/users/{}/playlists?kinds={}&withTracks=true&richTracks=false",
-            self.user_id, kinds_param
-        );
-        // Raw JSON on purpose: the crate's untagged `PlaylistTracks` fails the
-        // whole playlist if one entry is shaped differently, and a missed id is
-        // a wrong checkmark here.
-        let body: serde_json::Value = send_with_retry(|| self.http_client.get(&url))
-            .await?
-            .json()
-            .await?;
-        Ok(containing_kinds(&body, track_id))
+        Ok(self
+            .client
+            .get_playlists_containing_track(self.user_id, kinds, track_id)
+            .await?)
     }
 
     pub async fn add_track_to_playlist(
@@ -135,7 +104,7 @@ impl ApiService {
         // shortcut: the album id is unused (the server accepts an insert
         // without it) but stays for the generated FRB binding; drop it on the
         // next regen.
-        let diff = insert_diff(0, &track_id);
+        let diff = Diff::insert_one(0, track_id.to_base_id());
         self.modify_playlist_with_revision_retry(kind, |_| Some(diff.clone()))
             .await?;
         Ok(())
@@ -170,7 +139,7 @@ impl ApiService {
         // restore at worst leaves a duplicate. Inserting a copy first instead
         // would assume the server accepts duplicate entries, which is not
         // something we control.
-        let diff_insert = insert_diff(to_index, &track_id);
+        let diff_insert = Diff::insert_one(to_index, track_id.to_base_id());
 
         // Delete by the track's current position, not by the UI index: a stale
         // index would remove whatever moved into that slot instead. `from_index`
@@ -189,7 +158,7 @@ impl ApiService {
             .modify_playlist_with_revision_retry(kind, |_| Some(diff_insert.clone()))
             .await
         {
-            let restore = insert_diff(from_index, &track_id);
+            let restore = Diff::insert_one(from_index, track_id.to_base_id());
             if let Err(restore_error) = self
                 .modify_playlist_with_revision_retry(kind, |_| Some(restore.clone()))
                 .await
@@ -215,7 +184,7 @@ impl ApiService {
     /// removed).
     async fn modify_playlist_with_revision_retry<F>(&self, kind: u32, diff_for: F) -> Result<bool>
     where
-        F: Fn(&Playlist) -> Option<serde_json::Value>,
+        F: Fn(&Playlist) -> Option<Diff>,
     {
         let playlist = self.fetch_playlist_bare(kind).await?;
         let Some(diff) = diff_for(&playlist) else {
@@ -237,32 +206,11 @@ impl ApiService {
 
     /// POST one `change-relative` diff; `Ok(false)` means HTTP 412, i.e. the
     /// revision is stale and the update was not applied.
-    async fn change_playlist(
-        &self,
-        kind: u32,
-        diff: &serde_json::Value,
-        revision: u32,
-    ) -> Result<bool> {
-        let url = format!(
-            "{API_NET}/users/{}/playlists/{kind}/change-relative",
-            self.user_id
-        );
-        let response = self
-            .http_client
-            .post(&url)
-            .form(&[
-                ("revision", revision.to_string()),
-                ("diff", serde_json::json!({ "diff": diff }).to_string()),
-            ])
-            .send()
-            .await?;
-        match response.status() {
-            status if status.is_success() => Ok(true),
-            reqwest::StatusCode::PRECONDITION_FAILED => Ok(false),
-            status => {
-                let body = response.text().await.unwrap_or_default();
-                Err(format!("HTTP {status}: {body}").into())
-            }
+    async fn change_playlist(&self, kind: u32, diff: &Diff, revision: u32) -> Result<bool> {
+        let options = ChangeRelativeOptions::new(self.user_id, kind, diff.clone(), revision);
+        match self.client.change_relative(&options).await? {
+            PlaylistChange::Applied(_) => Ok(true),
+            PlaylistChange::Stale => Ok(false),
         }
     }
 
@@ -322,24 +270,24 @@ mod tests {
         // The server answers `400 validate` to `"albumId": null`, which is what
         // the crate's `TrackShort` always sends for a track without an album.
         assert_eq!(
-            insert_diff(0, "22:2").to_string(),
-            r#"{"at":0,"op":"insert","tracks":[{"id":"22"}]}"#
+            serde_json::to_string(&Diff::insert_one(0, "22")).unwrap(),
+            r#"{"op":"insert","at":0,"tracks":[{"id":"22"}]}"#
         );
+        let delete = track_delete_diff(
+            Some(
+                &serde_json::from_value::<PlaylistTracks>(json!([
+                    {"id": 11, "albumId": 1, "timestamp": "2026-01-01T00:00:00Z"},
+                    {"id": 22, "albumId": 2, "timestamp": "2026-01-01T00:00:00Z"},
+                ]))
+                .unwrap(),
+            ),
+            "22",
+            None,
+        )
+        .unwrap();
         assert_eq!(
-            track_delete_diff(
-                Some(
-                    &serde_json::from_value::<PlaylistTracks>(json!([
-                        {"id": 11, "albumId": 1, "timestamp": "2026-01-01T00:00:00Z"},
-                        {"id": 22, "albumId": 2, "timestamp": "2026-01-01T00:00:00Z"},
-                    ]))
-                    .unwrap()
-                ),
-                "22",
-                None
-            )
-            .unwrap()
-            .to_string(),
-            r#"{"from":1,"op":"delete","to":2}"#
+            serde_json::to_string(&delete).unwrap(),
+            r#"{"op":"delete","from":1,"to":2}"#
         );
         assert!(track_delete_diff(None, "22", None).is_none());
     }

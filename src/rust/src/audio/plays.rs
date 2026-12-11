@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use yandex_music::model::track::Track;
 
 use crate::audio::queue::PlaybackContext;
-use crate::http::{ApiService, SessionExt};
+use crate::http::ApiService;
 
 /// Progress report interval while playing (the desktop client's default 30 s).
 const PERIODIC_SEND_INTERVAL: f64 = 30.0;

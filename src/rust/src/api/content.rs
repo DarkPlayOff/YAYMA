@@ -735,9 +735,16 @@ async fn fetch_provider(
                 track_id.to_string(),
                 yandex_music::model::info::lyrics::LyricsFormat::LRC,
             )
-            .await
-            .ok()
-            .flatten()?;
+            .await;
+        // `Ok(None)` is a track without lyrics; an error is a failed request,
+        // and the next provider gets its turn either way.
+        let raw = match raw {
+            Ok(raw) => raw?,
+            Err(error) => {
+                tracing::debug!(track_id, %error, "yandex_lyrics_failed");
+                return None;
+            }
+        };
         let lines = lrc::parse(&raw);
         return if lines.is_empty() { None } else { Some(lines) };
     }

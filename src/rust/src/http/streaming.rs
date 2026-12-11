@@ -4,6 +4,7 @@ use yandex_music::api::track::{
     get_file_info::GetFileInfoOptions, get_file_info_batch::GetFileInfoBatchOptions,
     get_tracks::GetTracksOptions,
 };
+use yandex_music::client::retry::with_retry;
 use yandex_music::model::{
     info::file_info::{Codec, Quality, TrackFileInfo},
     track::Track,
@@ -21,7 +22,7 @@ impl ApiService {
         quality: Quality,
     ) -> Result<Vec<TrackFileInfo>> {
         let opts = GetFileInfoBatchOptions::new(track_ids).quality(quality);
-        retry_client_call(|| self.file_info_client.get_file_info_batch(&opts)).await
+        Ok(with_retry(|| self.file_info_client.get_file_info_batch(&opts)).await?)
     }
 
     fn map_quality(quality: AudioQuality) -> Quality {
@@ -47,13 +48,13 @@ impl ApiService {
             opts = opts.codecs([codec]);
         }
 
-        let info = retry_client_call(|| self.file_info_client.get_file_info(&opts)).await?;
+        let info = with_retry(|| self.file_info_client.get_file_info(&opts)).await?;
         Ok((info.url, info.codec))
     }
 
     pub async fn fetch_track_stream_info(&self, track_id: String) -> Result<TrackStreamInfo> {
         let opts = GetFileInfoOptions::new(track_id).quality(Self::map_quality(self.get_quality()));
-        let info = retry_client_call(|| self.file_info_client.get_file_info(&opts)).await?;
+        let info = with_retry(|| self.file_info_client.get_file_info(&opts)).await?;
         let mirror_urls = info
             .urls
             .iter()

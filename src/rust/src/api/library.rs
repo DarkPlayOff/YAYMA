@@ -840,7 +840,7 @@ pub(crate) async fn build_track_dtos(
     }
 
     // Normalize to base ids: LikedCache/DB/metadata are all keyed by base
-    // id, while callers may pass composite "id:album" ids (see `extract_ids`).
+    // id, while callers may pass composite "id:album" ids (see `PlaylistTracks::track_ids`).
     let base_ids: Vec<String> = track_ids
         .iter()
         .map(|id| id.to_base_id().to_string())

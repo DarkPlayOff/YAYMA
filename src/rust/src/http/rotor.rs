@@ -1,7 +1,10 @@
 use super::*;
 use chrono::Utc;
 use std::sync::atomic::Ordering;
-use yandex_music::api::rotor::send_station_feedback::SendStationFeedbackOptions;
+use yandex_music::api::rotor::{
+    create_session::CreateSessionOptions, get_session_tracks::GetSessionTracksOptions,
+    send_station_feedback::SendStationFeedbackOptions,
+};
 use yandex_music::model::rotor::{
     Rotor,
     feedback::{StationFeedback, StationFeedbackEvent},
@@ -15,17 +18,13 @@ impl ApiService {
     }
 
     pub async fn create_session(&self, seeds: Vec<String>) -> Result<Session> {
-        self.rotor_request(
-            "rotor/session/new",
-            serde_json::json!({
-                "seeds": seeds,
-                "queue": [],
-                "includeTracksInResponse": true,
-                "includeWaveModel": true,
-                "interactive": true,
-            }),
-        )
-        .await
+        let options = CreateSessionOptions::new(seeds)
+            .queue(Vec::<String>::new())
+            .include_tracks_in_response(true)
+            .include_wave_model(true)
+            .interactive(true)
+            .ai_content_reduction(self.ai_reduction.load(Ordering::Relaxed));
+        Ok(self.client.create_session(options).await?)
     }
 
     pub async fn get_session_tracks(
@@ -34,38 +33,10 @@ impl ApiService {
         queue: Vec<String>,
         feedbacks: Vec<StationFeedback>,
     ) -> Result<Session> {
-        self.rotor_request(
-            &format!("rotor/session/{session_id}/tracks"),
-            serde_json::json!({ "queue": queue, "feedbacks": feedbacks }),
-        )
-        .await
-    }
-
-    /// Rotor session calls go through `http_client` directly (not the crate)
-    /// because "Меньше ИИ" rides as a request header the crate's session
-    /// options can't set. The header is absent in "standard" mode, exactly
-    /// like the official client.
-    async fn rotor_request(&self, path: &str, body: serde_json::Value) -> Result<Session> {
-        let reduced = self.ai_reduction.load(Ordering::Relaxed);
-        let url = format!("{}{path}", yandex_music::API_PATH);
-        let response = send_with_retry(|| {
-            let request = self.http_client.post(&url).json(&body);
-            if reduced {
-                request.header("X-Yandex-Music-AI-Content-Rate", "reduced")
-            } else {
-                request
-            }
-        })
-        .await?;
-        let body: serde_json::Value = response.json().await?;
-        if let Some(error) = body.get("error") {
-            return Err(format!("rotor error: {error}").into());
-        }
-        Ok(serde_json::from_value(
-            body.get("result")
-                .cloned()
-                .ok_or("rotor response has no result")?,
-        )?)
+        let options = GetSessionTracksOptions::new(session_id, queue)
+            .feedbacks(feedbacks)
+            .ai_content_reduction(self.ai_reduction.load(Ordering::Relaxed));
+        Ok(self.client.get_session_tracks(options).await?)
     }
 
     pub async fn send_rotor_feedback(
