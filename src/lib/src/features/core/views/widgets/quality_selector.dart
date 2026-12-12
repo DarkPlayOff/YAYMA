@@ -33,10 +33,13 @@ class CommonQualitySelector extends SignalWidget {
 
         final items = <AppContextMenuItem<dynamic>>[];
 
-        if (meta.codec != null) {
+        if (meta.codec != null || meta.bitrateKbps != null) {
           items.add(
             AppContextMenuItem(
-              label: 'ПОТОК: ${meta.codec!.toUpperCase()}',
+              label: <String>[
+                if (meta.codec != null) meta.codec!.toUpperCase(),
+                if (meta.bitrateKbps != null) '${meta.bitrateKbps} кбит/с',
+              ].join(' · '),
               icon: Icons.info_outline_rounded,
               color: accentColor,
             ),

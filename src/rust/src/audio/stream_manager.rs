@@ -44,6 +44,14 @@ impl PreparedStream {
     }
 }
 
+/// Average bitrate from size/duration: bits per millisecond == kbit/s.
+/// Yandex reports 0 for lossless codecs, so FLAC falls back to this.
+fn average_bitrate_kbps(total_bytes: u64, duration_ms: u64) -> Option<u32> {
+    (total_bytes > 0 && duration_ms > 0)
+        .then(|| (total_bytes * 8 / duration_ms) as u32)
+        .filter(|&bitrate| bitrate > 0)
+}
+
 // Keep one prepared stream ahead of the current track. This mirrors the desktop client's
 // single-source preload policy and avoids competing network reads during rapid skips.
 const MAX_PREWARM_ENTRIES: usize = 1;
@@ -240,10 +248,9 @@ impl StreamManager {
             }
 
             // Offline files carry no API bitrate; average it from size/duration.
-            let bitrate_kbps = track.duration.and_then(|d| {
-                let ms = d.as_millis() as u64;
-                (ms > 0).then(|| (total_bytes * 8 / ms) as u32)
-            });
+            let bitrate_kbps = track
+                .duration
+                .and_then(|d| average_bitrate_kbps(total_bytes, d.as_millis() as u64));
 
             let session = tokio::task::spawn_blocking(move || {
                 stream::create_streaming_session(file, total_bytes, codec_clone, progress_clone)
@@ -316,6 +323,11 @@ impl StreamManager {
         let codec_clone = codec.clone();
 
         let total_bytes = data_source.total_bytes();
+        // Yandex reports no bitrate for FLAC (0); average it from the
+        // size/duration instead of forwarding a bogus zero to the UI.
+        let bitrate_kbps = (bitrate_kbps > 0)
+            .then_some(bitrate_kbps)
+            .or_else(|| duration_ms.and_then(|ms| average_bitrate_kbps(total_bytes, ms)));
         let session = tokio::task::spawn_blocking(move || {
             stream::create_streaming_session(data_source, total_bytes, codec_clone, progress_clone)
         })
@@ -326,7 +338,7 @@ impl StreamManager {
             session,
             progress,
             codec,
-            Some(bitrate_kbps),
+            bitrate_kbps,
             buffering,
         ))
     }
@@ -334,7 +346,15 @@ impl StreamManager {
 
 #[cfg(test)]
 mod tests {
-    use super::PrewarmCache;
+    use super::{PrewarmCache, average_bitrate_kbps};
+
+    #[test]
+    fn average_bitrate_comes_from_size_and_duration() {
+        // 35 MB over 200 s of audio averages 1400 kbit/s.
+        assert_eq!(average_bitrate_kbps(35_000_000, 200_000), Some(1400));
+        assert_eq!(average_bitrate_kbps(0, 200_000), None);
+        assert_eq!(average_bitrate_kbps(35_000_000, 0), None);
+    }
 
     #[test]
     fn stale_prewarm_finish_cannot_consume_a_new_attempt() {
