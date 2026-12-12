@@ -27,10 +27,6 @@ impl ApiService {
         Ok(self.client.get_ai_content_reduction().await?)
     }
 
-    pub fn current_user_id(&self) -> u64 {
-        self.user_id
-    }
-
     /// One cheap account-status probe used to confirm a reported 401 before
     /// the UI logs out. Returns `false` only when the probe *also* got a 401
     /// from the auth host; network or server errors mean "cannot confirm"

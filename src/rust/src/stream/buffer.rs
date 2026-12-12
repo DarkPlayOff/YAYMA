@@ -71,7 +71,6 @@ pub struct BufferState {
     total_bytes: u64,
     pub(crate) eof: bool,
     pub(crate) pending: Option<(u64, u64)>,
-    max_buffered_from_start: u64,
     buffering_base: u64,
     buffer_size: usize,
     prefetch_trigger: usize,
@@ -84,7 +83,6 @@ impl BufferState {
             total_bytes,
             eof: false,
             pending: None,
-            max_buffered_from_start: 0,
             buffering_base: 0,
             buffer_size,
             prefetch_trigger,
@@ -150,14 +148,6 @@ impl BufferState {
 
         self.merge_segments();
         self.enforce_buffer_limit();
-
-        if let Some(s) = self
-            .segments
-            .iter()
-            .find(|s| s.contains(self.buffering_base) || s.start_pos == self.buffering_base)
-        {
-            self.max_buffered_from_start = self.max_buffered_from_start.max(s.end_pos());
-        }
 
         true
     }
@@ -320,7 +310,6 @@ impl BufferState {
                 }
             }
         }
-        self.recompute_max_buffered();
     }
 
     pub fn clear(&mut self, start: u64) {
@@ -329,8 +318,6 @@ impl BufferState {
         // Always rebase: after a far forward seek past buffered data the old
         // base would make enforce_buffer_limit evict the fresh segment.
         self.buffering_base = start;
-        self.max_buffered_from_start = self.max_buffered_from_start.max(start);
-        self.recompute_max_buffered();
     }
 
     pub fn discard_before(&mut self, pos: u64) {
@@ -380,14 +367,6 @@ impl BufferState {
                 }
             }
         }
-
-        if let Some(s) = self
-            .segments
-            .iter()
-            .find(|s| s.contains(self.buffering_base) || s.start_pos == self.buffering_base)
-        {
-            self.max_buffered_from_start = self.max_buffered_from_start.max(s.end_pos());
-        }
     }
 
     pub fn end_pos(&self, pos: u64) -> u64 {
@@ -396,10 +375,6 @@ impl BufferState {
             .find(|s| s.contains(pos))
             .map(|s| s.end_pos())
             .unwrap_or(pos)
-    }
-
-    pub fn max_buffered_from_start(&self) -> u64 {
-        self.max_buffered_from_start
     }
 
     pub fn should_prefetch(&self, pos: u64) -> bool {
@@ -417,18 +392,6 @@ impl BufferState {
     #[cfg(test)]
     fn segment_count(&self) -> usize {
         self.segments.len()
-    }
-
-    fn recompute_max_buffered(&mut self) {
-        let base = self.buffering_base;
-        let mut best = base;
-        for s in &self.segments {
-            if s.contains(base) || s.start_pos == base {
-                best = best.max(s.end_pos());
-            }
-        }
-        // best == base means no live segment at base: clamp stale max down.
-        self.max_buffered_from_start = best;
     }
 }
 
@@ -469,7 +432,7 @@ mod tests {
         b.clear(5_000_000);
         assert!(b.append(bytes(1024), 5_000_000));
         assert!(b.contains(5_000_000));
-        assert_eq!(b.max_buffered_from_start(), 5_000_000 + 1024);
+        assert!(b.contains(5_000_000 + 1023));
     }
 
     #[test]
@@ -486,13 +449,13 @@ mod tests {
     }
 
     #[test]
-    fn eviction_clamps_reported_buffered_bytes() {
+    fn eviction_trims_tail_beyond_cap() {
         let mut b = BufferState::new(10 * 1024 * 1024, 1024 * 1024, 256 * 1024);
         assert!(b.append(bytes(1024 * 1024), 0));
         assert!(b.append(bytes(1024 * 1024), 1024 * 1024));
-        // 2MB buffered with a 1MB cap: tail must be trimmed and the reported
-        // max must not count evicted bytes.
-        assert_eq!(b.max_buffered_from_start(), 1024 * 1024);
+        // 2MB buffered with a 1MB cap anchored at base 0: tail is trimmed.
+        assert!(b.contains(1024 * 1024 - 1));
+        assert!(!b.contains(1024 * 1024));
     }
 
     #[test]

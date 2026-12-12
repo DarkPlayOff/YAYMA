@@ -295,23 +295,10 @@ impl AudioController {
 
                     // engine.pos() is the single source of position here;
                     // position_ms (signals) and TrackProgress (clock) are mirrors of it.
-                    if signals.monitor.is_focused() {
-                        let pos = engine.pos();
-                        let dur = signals.duration_ms.get();
-
-                        signals.update_progress(pos.as_millis() as u64, dur);
-
-                        progress_clock.set_current_position(pos);
-                        let buffered = progress_clock.get_buffered_ratio() as f32;
-                        signals.update_buffered_ratio(buffered);
-                    } else {
-                        // Keep position fresh while unfocused: Prev threshold
-                        // and reload use position_ms, only the buffering ratio
-                        // (and other heavy UI updates) stay gated.
-                        let pos = engine.pos();
-                        signals.update_progress(pos.as_millis() as u64, signals.duration_ms.get());
-                        progress_clock.set_current_position(pos);
-                    }
+                    let pos = engine.pos();
+                    let dur = signals.duration_ms.get();
+                    signals.update_progress(pos.as_millis() as u64, dur);
+                    progress_clock.set_current_position(pos);
 
                     // Gapless preheat: ask the actor to park the prewarmed
                     // next session near the track's end (idempotent, retried
@@ -816,7 +803,6 @@ impl AudioController {
             self.signals.set_current_track(Some(track.clone()));
             self.signals
                 .update_progress(0, self.signals.duration_ms.get());
-            self.signals.update_buffered_ratio(0.0);
         }
 
         let engine = self.engine.clone();
@@ -1013,7 +999,6 @@ impl AudioController {
         self.signals.is_stopped.set(true);
         self.signals.set_buffering(false);
         self.signals.update_progress(0, 0);
-        self.signals.update_buffered_ratio(0.0);
     }
 
     pub(crate) async fn pause(&self) {
@@ -1095,7 +1080,7 @@ impl AudioController {
 
     pub fn set_volume(&self, volume: f32) {
         let vol_u8 = (volume * 100.0).round().clamp(0.0, 100.0) as u8;
-        self.signals.set_volume(vol_u8, false);
+        self.signals.set_volume(vol_u8);
         self.apply_volume();
     }
 
@@ -1105,23 +1090,10 @@ impl AudioController {
         self.apply_volume();
     }
 
-    pub fn toggle_mute(&self) {
-        let muted = self.signals.is_muted.get();
-        let vol = self.signals.volume.get();
-        self.signals.set_volume(vol, !muted);
-        self.apply_volume();
-    }
-
     fn apply_volume(&self) {
-        let muted = self.signals.is_muted.get();
-        let volume = if muted {
-            0.0
-        } else {
-            let user_volume = self.signals.volume.get() as f32 / 100.0;
-            let transient_gain = self.transient_volume_gain.load(Ordering::Relaxed) as f32 / 100.0;
-            user_volume * transient_gain
-        };
-        self.engine.set_volume(volume);
+        let user_volume = self.signals.volume.get() as f32 / 100.0;
+        let transient_gain = self.transient_volume_gain.load(Ordering::Relaxed) as f32 / 100.0;
+        self.engine.set_volume(user_volume * transient_gain);
     }
 }
 

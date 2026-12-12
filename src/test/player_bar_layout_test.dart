@@ -23,7 +23,6 @@ void _publishTrack() {
     isPlaying: true,
     isBuffering: false,
     volume: 100,
-    isMuted: false,
     repeatMode: RepeatModeDto.none,
     isShuffled: false,
     queueCount: 1,

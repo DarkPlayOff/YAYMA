@@ -119,9 +119,7 @@ pub async fn resolve_single_track_offline_or_remote(
             },
             SingleTrackSource::AlbumTrack { .. }
             | SingleTrackSource::PlaylistTrack { .. }
-            | SingleTrackSource::ArtistTrack { .. } => {
-                build_single_track_offline(&db, &tid).await
-            }
+            | SingleTrackSource::ArtistTrack { .. } => build_single_track_offline(&db, &tid).await,
         }
     } else {
         None

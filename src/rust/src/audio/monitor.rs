@@ -95,7 +95,6 @@ struct MonitorInternal {
     bands: Mutex<BandFilters>,
     position: AtomicU64,
     enabled: AtomicBool,
-    focused: AtomicBool,
 }
 
 #[flutter_rust_bridge::frb(ignore)]
@@ -114,7 +113,6 @@ impl Monitor {
             bands: Mutex::new(BandFilters::new()),
             position: AtomicU64::new(0),
             enabled: AtomicBool::new(true),
-            focused: AtomicBool::new(true),
         });
         // Preallocate band scratch outside the realtime thread.
         internal.bands.lock().ensure_capacity(MAX_MONITOR_BLOCK);
@@ -132,11 +130,6 @@ impl Monitor {
     /// between tracks); cheap no-op if unchanged.
     pub fn configure(&self, sample_rate: f32) {
         self.internal.bands.lock().configure(sample_rate);
-    }
-
-    #[inline]
-    pub fn process_stereo(&self, left: f32, right: f32) {
-        self.process_block(&[left], &[right]);
     }
 
     #[inline]
@@ -234,14 +227,6 @@ impl Monitor {
             self.internal.mid_amp.store(0, Ordering::Relaxed);
             self.internal.high_amp.store(0, Ordering::Relaxed);
         }
-    }
-    #[inline]
-    pub fn set_focused(&self, v: bool) {
-        self.internal.focused.store(v, Ordering::Relaxed);
-    }
-    #[inline]
-    pub fn is_focused(&self) -> bool {
-        self.internal.focused.load(Ordering::Relaxed)
     }
     pub fn set_playing(&self, v: bool) {
         self.playing.set(v);

@@ -20,10 +20,6 @@ final FutureSignal<SearchResultsDto?> searchResultsSignal =
 
 final Debouncer _searchDebouncer = Debouncer();
 
-void cancelSearchDebounce() {
-  _searchDebouncer.cancel();
-}
-
 void setSearchQuery(String query) {
   _searchDebouncer.run(() {
     searchQuerySignal.value = query;

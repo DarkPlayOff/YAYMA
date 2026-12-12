@@ -78,10 +78,6 @@ impl EffectChain {
         self.handles.clone()
     }
 
-    pub fn get_handle(&self, id: &str) -> Option<&EffectHandle> {
-        self.handles.get(id)
-    }
-
     #[inline]
     pub fn process_block(&mut self, buffer: &mut [f32], len: usize) {
         if self.slots.is_empty() || len == 0 || self.channels == 0 {
@@ -165,11 +161,6 @@ impl EffectChain {
         for slot in &mut self.slots {
             slot.effect.seek(pos, self.sample_rate);
         }
-    }
-
-    pub fn clear(&mut self) {
-        self.slots.clear();
-        self.handles.clear();
     }
 }
 

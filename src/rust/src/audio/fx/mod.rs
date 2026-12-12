@@ -90,16 +90,8 @@ impl<T: BlockSource + Send + 'static> FxSource<T> {
         self.chain.add_effect(id, name, effect, params)
     }
 
-    pub fn get_effect_handle(&self, name: &str) -> Option<&EffectHandle> {
-        self.chain.get_handle(name)
-    }
-
     pub fn get_effect_handles(&self) -> HashMap<String, EffectHandle> {
         self.chain.handles()
-    }
-
-    pub fn clear_effects(&mut self) {
-        self.chain.clear();
     }
 
     #[inline(always)]

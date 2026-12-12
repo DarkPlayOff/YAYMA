@@ -48,10 +48,9 @@ pub async fn restore_saved_state(ctx: &AppContext) -> Option<SavedStateDto> {
         .await
         .ok()
         .flatten()
-        .map(|(id, pos, playing)| SavedStateDto {
+        .map(|(id, pos, _playing)| SavedStateDto {
             track_id: id,
             position_ms: pos as u32,
-            is_playing: playing,
         })
 }
 

@@ -68,17 +68,6 @@ impl ApiService {
         .await
     }
 
-    pub async fn fetch_playlists(&self, kinds: Vec<u32>) -> Result<Playlist> {
-        self.fetch_first(
-            self.client.get_playlists(
-                &GetPlaylistsOptions::new(self.user_id)
-                    .kinds(kinds)
-                    .with_tracks(true),
-            ),
-        )
-        .await
-    }
-
     /// Kinds out of [kinds] whose playlist already contains [track_id].
     ///
     /// One request for all playlists with id-only tracks (`richTracks=false`).

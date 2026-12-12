@@ -87,7 +87,6 @@ class _Player {
       isPlaying: true,
       isBuffering: false,
       volume: 100,
-      isMuted: false,
       repeatMode: RepeatModeDto.none,
       isShuffled: false,
       queueCount: _ids.length,

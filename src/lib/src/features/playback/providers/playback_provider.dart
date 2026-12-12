@@ -150,8 +150,6 @@ Future<void> _initPlaybackUnsafe() async {
         if (vibeVisibleSignal.value) {
           vibeTickSignal.value = tick;
         }
-      case rust.AppEvent_LikedTracksChanged(field0: final tracks):
-        likedTracksSignal.value = tracks;
       case rust.AppEvent_AccountUpdated(field0: final account):
         accountSignal.value = account;
       case rust.AppEvent_Notification(field1: final message):
@@ -183,8 +181,6 @@ Future<void> _initPlaybackUnsafe() async {
         downloadingTracksSignal.value = {...downloadingTracksSignal.value}
           ..remove(trackId);
         showAppError('Ошибка загрузки трека: $error');
-      case _:
-        break;
     }
   });
   _eventSub = subscription;
@@ -353,7 +349,6 @@ final FlutterComputed<
     int durationMs,
     String? codec,
     int? bitrateKbps,
-    int? sampleRateHz,
     int? bitsPerSample,
   })
 >
@@ -370,7 +365,6 @@ trackMetadataSignal = computed(() {
     durationMs: state?.currentTrack?.durationMs ?? 0,
     codec: state?.codec,
     bitrateKbps: state?.bitrateKbps,
-    sampleRateHz: state?.sampleRateHz,
     bitsPerSample: state?.bitsPerSample,
   );
 }, options: const ComputedOptions(name: 'trackMetadataSignal'));

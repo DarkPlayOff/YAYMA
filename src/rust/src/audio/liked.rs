@@ -116,10 +116,6 @@ impl LikedCache {
         }
     }
 
-    pub fn is_album_liked(&self, album_id: u32) -> bool {
-        self.liked_albums_ids.contains(&album_id)
-    }
-
     pub fn is_artist_liked(&self, artist_id: &str) -> bool {
         self.liked_artists_ids.contains(artist_id)
     }

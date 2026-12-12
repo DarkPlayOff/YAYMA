@@ -12,12 +12,6 @@ pub async fn set_audio_quality(ctx: &AppContext, quality: AudioQuality) {
     let _ = ctx.audio.tx.send(AudioMessage::ReloadCurrentTrack).await;
 }
 
-pub async fn trigger_vibe_like(ctx: &AppContext) {
-    if let Ok(mut vibe) = ctx.audio.signals.monitor.vibe.try_lock() {
-        vibe.trigger_like();
-    }
-}
-
 pub async fn set_vibe_palette(ctx: &AppContext, colors: Vec<f32>) {
     if let Ok(mut vibe) = ctx.audio.signals.monitor.vibe.try_lock() {
         vibe.set_palette(colors);

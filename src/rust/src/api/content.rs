@@ -618,13 +618,6 @@ pub async fn get_playlist_details(
     Some(dto)
 }
 
-pub async fn get_favorite_playlist_details(
-    ctx: &AppContext,
-    query: Option<String>,
-) -> Option<PlaylistDetailsDto> {
-    crate::api::library::get_favorite_playlist_details(ctx, query).await
-}
-
 pub async fn fetch_wave_stations(ctx: &AppContext) -> Vec<StationCategoryDto> {
     let stations = ctx.core.api.fetch_stations().await.unwrap_or_default();
     let mut grouped: foldhash::HashMap<String, Vec<StationItemDto>> = foldhash::HashMap::new();

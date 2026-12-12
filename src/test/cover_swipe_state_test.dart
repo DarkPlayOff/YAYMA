@@ -37,7 +37,6 @@ PlaybackState _state(
     isPlaying: isPlaying,
     isBuffering: false,
     volume: 100,
-    isMuted: false,
     repeatMode: repeat,
     isShuffled: false,
     queueCount: ids.length,

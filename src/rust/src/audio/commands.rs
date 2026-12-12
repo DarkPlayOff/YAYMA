@@ -28,7 +28,6 @@ pub enum AudioMessage {
     /// Applies a transient gain on top of the user volume without changing
     /// the volume signal or its persisted setting (e.g. Android ducking).
     SetTransientVolumeGain(u8),
-    ToggleMute,
 
     // Queue & Context
     PlayTrack(Track),
@@ -53,7 +52,6 @@ pub enum AudioMessage {
     /// was playing, and its position/state.
     RestoreQueue(Vector<Track>, usize, bool, Duration),
     LoadContext(PlaybackContext, Vector<Track>, usize),
-    LoadTracks(Vec<Track>),
     QueueTrack(Track),
     PlayTrackNext(Track),
     RemoveFromQueue(usize),
@@ -71,7 +69,6 @@ pub enum AudioMessage {
 
     // Yandex specific (will be handled by YandexProvider)
     PlayPlaylist(u32),
-    PlayAlbum(u32),
     PlayAlbumTrack(u32, String),
     PlayPlaylistTrack(u32, String),
     PlayLikedTrack(String),

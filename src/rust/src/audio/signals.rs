@@ -26,10 +26,8 @@ pub struct AudioSignals {
     // Mirror of engine.pos(), published alongside TrackProgress.
     pub position_ms: Signal<u64>,
     pub duration_ms: Signal<u64>,
-    pub progress_ratio: Signal<f32>,
-    pub buffered_ratio: Signal<f32>,
+
     pub volume: Signal<u8>,
-    pub is_muted: Signal<bool>,
     pub queue: Signal<Vector<Track>>,
     pub queue_index: Signal<usize>,
     pub queue_length: Signal<usize>,
@@ -75,7 +73,6 @@ pub const USER_CROSSFADE_MS: u32 = 6_000;
 pub struct StreamInfo {
     pub codec: Option<String>,
     pub bitrate_kbps: Option<u32>,
-    pub sample_rate_hz: Option<u32>,
     pub bits_per_sample: Option<u32>,
 }
 
@@ -95,10 +92,7 @@ impl AudioSignals {
             artists: Signal::new(None),
             position_ms: Signal::new(0),
             duration_ms: Signal::new(0),
-            progress_ratio: Signal::new(0.0),
-            buffered_ratio: Signal::new(0.0),
             volume: Signal::new(100),
-            is_muted: Signal::new(false),
             queue: Signal::new(Vector::new()),
             queue_index: Signal::new(0),
             queue_length: Signal::new(0),
@@ -159,18 +153,8 @@ impl AudioSignals {
         self.position_ms.set(position_ms);
         self.duration_ms.set(duration_ms);
 
-        let ratio = if duration_ms > 0 {
-            (position_ms as f32 / duration_ms as f32).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        self.progress_ratio.set(ratio);
         // Notify progress listeners
         self.progress_changed.send_replace(position_ms as u32);
-    }
-
-    pub fn update_buffered_ratio(&self, ratio: f32) {
-        self.buffered_ratio.set(ratio.clamp(0.0, 1.0));
     }
 
     pub fn set_queue(&self, queue: Vector<Track>, index: usize) {
@@ -182,9 +166,8 @@ impl AudioSignals {
         self.changed.send_replace(());
     }
 
-    pub fn set_volume(&self, volume: u8, muted: bool) {
+    pub fn set_volume(&self, volume: u8) {
         self.volume.set(volume);
-        self.is_muted.set(muted);
         self.changed.send_replace(());
     }
 

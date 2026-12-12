@@ -1,4 +1,3 @@
-use crate::audio::progress::TrackProgress;
 use flume::{Receiver, Sender};
 use parking_lot::Mutex;
 use reqwest::Client;
@@ -93,12 +92,9 @@ impl StreamingDataSource {
         client: Client,
         url: String,
         mirror_urls: Vec<String>,
-        progress: Arc<TrackProgress>,
         buffering: Arc<BufferingGate>,
         duration_ms: Option<u64>,
     ) -> std::result::Result<Self, StreamSourceError> {
-        let progress_generation = progress.get_generation();
-
         // 1. Fetch first chunk to get total content size
         let mut urls = Vec::with_capacity(1 + mirror_urls.len());
         urls.push(url.clone());
@@ -130,8 +126,6 @@ impl StreamingDataSource {
             resp.content_length()
                 .ok_or_else(|| StreamSourceError::Other("content-length missing".into()))?
         };
-
-        progress.set_total_bytes(total);
 
         // 2. Calculate dynamic buffer sizes based on bit rate
         // We target:
@@ -179,11 +173,6 @@ impl StreamingDataSource {
             b.append(initial_data, 0);
         }
 
-        progress.set_buffered_bytes({
-            let b = buffer.lock();
-            b.max_buffered_from_start()
-        });
-
         let position = Arc::new(AtomicU64::new(0));
         let (tx_cmd, rx_cmd) = flume::unbounded();
         let (tx_res, rx_res) = flume::unbounded();
@@ -196,11 +185,9 @@ impl StreamingDataSource {
             client,
             urls,
             buffer: Arc::clone(&buffer),
-            progress: Arc::clone(&progress),
             generation: generation_clone,
             rx_cmd,
             tx_res: tx_res_clone,
-            progress_generation,
         };
 
         let task_handle = {
@@ -263,21 +250,8 @@ impl StreamingDataSource {
                         Ok(Ok(data)) => {
                             let current_gen = ctx.generation.load(Ordering::Acquire);
                             if request_generation == current_gen {
-                                let maybe_buffered = {
-                                    let mut buf = ctx.buffer.lock();
-                                    if buf.append(data, start) {
-                                        Some(buf.max_buffered_from_start())
-                                    } else {
-                                        None
-                                    }
-                                };
-
-                                if request_generation == current_gen
-                                    && ctx.progress_generation == ctx.progress.get_generation()
-                                    && let Some(buffered_pos) = maybe_buffered
-                                  {
-                                    ctx.progress.set_buffered_bytes(buffered_pos);
-                                }
+                                let mut buf = ctx.buffer.lock();
+                                buf.append(data, start);
                             }
                             let _ = ctx.tx_res.send(());
                         }
@@ -662,11 +636,9 @@ struct FetchContext {
     client: Client,
     urls: Vec<String>,
     buffer: Arc<Mutex<BufferState>>,
-    progress: Arc<TrackProgress>,
     generation: Arc<AtomicU64>,
     rx_cmd: Receiver<FetchCommand>,
     tx_res: Sender<()>,
-    progress_generation: u64,
 }
 
 impl Read for StreamingDataSource {

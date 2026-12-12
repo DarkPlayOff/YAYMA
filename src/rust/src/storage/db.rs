@@ -516,10 +516,6 @@ impl AppDatabase {
             .await
     }
 
-    pub async fn load_effect(&mut self, id: &str) -> DbResult<Option<(bool, Vec<f32>)>> {
-        self.load_setting(&format!("effect_{}", id)).await
-    }
-
     pub async fn save_setting<T: serde::Serialize>(
         &mut self,
         key: &str,

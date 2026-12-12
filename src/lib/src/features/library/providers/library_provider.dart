@@ -226,31 +226,6 @@ Future<bool> removeLikedArtistAction(String artistId) => _runIdAction(
   (ctx, id) => removeLikedArtist(ctx: ctx, artistId: id),
 );
 
-Future<bool> addDislikedArtistAction(String artistId) => _runIdAction(
-  artistId,
-  _nonEmpty,
-  (ctx, id) => addDislikedArtist(ctx: ctx, artistId: id),
-);
-
-Future<bool> removeDislikedArtistAction(String artistId) => _runIdAction(
-  artistId,
-  _nonEmpty,
-  (ctx, id) => removeDislikedArtist(ctx: ctx, artistId: id),
-);
-
-Future<bool> addLikedPlaylistAction(String ownerUid, int kind) => _runIdAction(
-  ownerUid,
-  BigInt.tryParse,
-  (ctx, uid) => addLikedPlaylist(ctx: ctx, ownerUid: uid, kind: kind),
-);
-
-Future<bool> removeLikedPlaylistAction(String ownerUid, int kind) =>
-    _runIdAction(
-      ownerUid,
-      BigInt.tryParse,
-      (ctx, uid) => removeLikedPlaylist(ctx: ctx, ownerUid: uid, kind: kind),
-    );
-
 Future<void> refreshLikedTracks({String? query, bool force = false}) async {
   if (!force &&
       query == null &&
@@ -377,8 +352,7 @@ bool applyLikeOptimistic({
   // would optimistically *insert* on an unlike toggle. [liked] overrides both
   // so a failed Rust toggle can restore the exact previous state.
   final effectiveLiked =
-      liked ??
-      ((track?.isLiked ?? false) || _likedAccumIds.contains(baseId));
+      liked ?? ((track?.isLiked ?? false) || _likedAccumIds.contains(baseId));
   if (effectiveLiked) {
     _likedAccumIds.remove(baseId);
     _likedAccum.removeWhere((t) => t.id == baseId);

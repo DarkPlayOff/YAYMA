@@ -23,7 +23,6 @@ fn build_playback_state<S: std::hash::BuildHasher>(
         is_playing: signals.is_playing.get(),
         is_buffering: signals.is_buffering.get(),
         volume: signals.volume.get(),
-        is_muted: signals.is_muted.get(),
         repeat_mode: match signals.repeat_mode.get() {
             crate::audio::enums::RepeatMode::None => RepeatModeDto::None,
             crate::audio::enums::RepeatMode::All => RepeatModeDto::All,
@@ -36,7 +35,6 @@ fn build_playback_state<S: std::hash::BuildHasher>(
         current_wave_seeds: signals.current_wave_seeds.get(),
         codec: signals.stream_info.with(|i| i.codec.clone()),
         bitrate_kbps: signals.stream_info.with(|i| i.bitrate_kbps),
-        sample_rate_hz: signals.stream_info.with(|i| i.sample_rate_hz),
         bits_per_sample: signals.stream_info.with(|i| i.bits_per_sample),
         playback_context: signals.playback_context.get(),
         current_track: signals.current_track.with(|t| {
@@ -44,18 +42,6 @@ fn build_playback_state<S: std::hash::BuildHasher>(
                 .map(|t| SimpleTrackDto::from_yandex(t, liked_ids, disliked_ids))
         }),
     }
-}
-
-pub fn get_playback_state(
-    signals: &crate::audio::signals::AudioSignals,
-    liked_ids: &std::collections::HashSet<String>,
-    disliked_ids: &std::collections::HashSet<String>,
-) -> PlaybackState {
-    build_playback_state(signals, liked_ids, disliked_ids)
-}
-
-pub async fn toggle_play_pause(ctx: &AppContext) {
-    let _ = ctx.audio.tx.send(AudioMessage::PlayPause).await;
 }
 
 pub async fn play(ctx: &AppContext) {
@@ -195,15 +181,6 @@ pub async fn stop(ctx: &AppContext) {
     let _ = ctx.audio.tx.send(AudioMessage::Stop).await;
 }
 
-pub async fn get_queue(ctx: &AppContext) -> Vec<SimpleTrackDto> {
-    let (liked_ids, disliked_ids) = ctx.audio.state.read().await.liked.snapshot();
-    ctx.audio.signals.queue.with(|q| {
-        q.iter()
-            .map(|t| SimpleTrackDto::from_yandex(t, &liked_ids, &disliked_ids))
-            .collect()
-    })
-}
-
 /// Returns up to `len` queue entries starting at the absolute position
 /// `offset`, so large queues do not have to be copied whole. Out-of-range
 /// parts are silently clamped.
@@ -298,10 +275,6 @@ pub async fn restore_and_play(
 
 pub async fn play_playlist(ctx: &AppContext, _uid: String, kind: u32) {
     let _ = ctx.audio.tx.send(AudioMessage::PlayPlaylist(kind)).await;
-}
-
-pub async fn play_album(ctx: &AppContext, album_id: u32) {
-    let _ = ctx.audio.tx.send(AudioMessage::PlayAlbum(album_id)).await;
 }
 
 pub async fn play_album_track(ctx: &AppContext, album_id: u32, track_id: String) {

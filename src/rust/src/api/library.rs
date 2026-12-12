@@ -1,6 +1,6 @@
 use crate::api::models::{
-    COVER_SIZE_MEDIUM, LikedTracksEvent, PlaylistDetailsDto, SimpleAlbumDto, SimpleArtistDto,
-    SimplePlaylistDto, SimpleTrackDto,
+    COVER_SIZE_MEDIUM, LikedTracksEvent, SimpleAlbumDto, SimpleArtistDto, SimplePlaylistDto,
+    SimpleTrackDto,
 };
 use crate::app::AppContext;
 use crate::frb_generated::StreamSink;
@@ -463,134 +463,6 @@ pub async fn remove_liked_artist(ctx: &AppContext, artist_id: String) -> bool {
     true
 }
 
-pub async fn add_disliked_artist(ctx: &AppContext, artist_id: String) -> bool {
-    {
-        let mut state = ctx.audio.state.write().await;
-        state.liked.set_artist_dislike_status(&artist_id, true);
-    }
-    ctx.audio.signals.library_changed.send_replace(());
-    ctx.audio.signals.changed.send_replace(());
-
-    let api = ctx.core.api.clone();
-    let state = ctx.audio.state.clone();
-    let signals = ctx.audio.signals.clone();
-    let id = artist_id.clone();
-    tokio::spawn(async move {
-        if let Err(e) = api.add_dislike_artist(id.clone()).await {
-            tracing::warn!(artist_id = %id, error = ?e, "add_disliked_artist_api_failed");
-            if state.read().await.liked.is_artist_disliked(&id) {
-                state
-                    .write()
-                    .await
-                    .liked
-                    .set_artist_dislike_status(&id, false);
-                signals.library_changed.send_replace(());
-                signals.changed.send_replace(());
-            }
-        }
-    });
-
-    true
-}
-
-pub async fn remove_disliked_artist(ctx: &AppContext, artist_id: String) -> bool {
-    {
-        let mut state = ctx.audio.state.write().await;
-        state.liked.set_artist_dislike_status(&artist_id, false);
-    }
-    ctx.audio.signals.library_changed.send_replace(());
-    ctx.audio.signals.changed.send_replace(());
-
-    let api = ctx.core.api.clone();
-    let state = ctx.audio.state.clone();
-    let signals = ctx.audio.signals.clone();
-    let id = artist_id.clone();
-    tokio::spawn(async move {
-        if let Err(e) = api.remove_dislike_artist(id.clone()).await {
-            tracing::warn!(artist_id = %id, error = ?e, "remove_disliked_artist_api_failed");
-            if !state.read().await.liked.is_artist_disliked(&id) {
-                state
-                    .write()
-                    .await
-                    .liked
-                    .set_artist_dislike_status(&id, true);
-                signals.library_changed.send_replace(());
-                signals.changed.send_replace(());
-            }
-        }
-    });
-
-    true
-}
-
-pub async fn add_liked_playlist(ctx: &AppContext, owner_uid: u64, kind: u32) -> bool {
-    {
-        let mut state = ctx.audio.state.write().await;
-        state.liked.set_playlist_like_status(owner_uid, kind, true);
-    }
-    ctx.audio.signals.library_changed.send_replace(());
-    ctx.audio.signals.changed.send_replace(());
-
-    let api = ctx.core.api.clone();
-    let state = ctx.audio.state.clone();
-    let signals = ctx.audio.signals.clone();
-    tokio::spawn(async move {
-        if let Err(e) = api.add_like_playlist(owner_uid, kind).await {
-            tracing::warn!(
-                owner_uid = owner_uid,
-                kind = kind,
-                error = ?e,
-                "add_liked_playlist_api_failed"
-            );
-            if state.read().await.liked.is_playlist_liked(owner_uid, kind) {
-                state
-                    .write()
-                    .await
-                    .liked
-                    .set_playlist_like_status(owner_uid, kind, false);
-                signals.library_changed.send_replace(());
-                signals.changed.send_replace(());
-            }
-        }
-    });
-
-    true
-}
-
-pub async fn remove_liked_playlist(ctx: &AppContext, owner_uid: u64, kind: u32) -> bool {
-    {
-        let mut state = ctx.audio.state.write().await;
-        state.liked.set_playlist_like_status(owner_uid, kind, false);
-    }
-    ctx.audio.signals.library_changed.send_replace(());
-    ctx.audio.signals.changed.send_replace(());
-
-    let api = ctx.core.api.clone();
-    let state = ctx.audio.state.clone();
-    let signals = ctx.audio.signals.clone();
-    tokio::spawn(async move {
-        if let Err(e) = api.remove_like_playlist(owner_uid, kind).await {
-            tracing::warn!(
-                owner_uid = owner_uid,
-                kind = kind,
-                error = ?e,
-                "remove_liked_playlist_api_failed"
-            );
-            if !state.read().await.liked.is_playlist_liked(owner_uid, kind) {
-                state
-                    .write()
-                    .await
-                    .liked
-                    .set_playlist_like_status(owner_uid, kind, true);
-                signals.library_changed.send_replace(());
-                signals.changed.send_replace(());
-            }
-        }
-    });
-
-    true
-}
-
 pub async fn add_track_to_playlist(
     ctx: &AppContext,
     kind: u32,
@@ -906,48 +778,6 @@ pub(crate) async fn build_track_dtos_from_server_tracks(
         }
     }
     build_track_dtos(ctx, ids).await
-}
-
-/// Kind of the system «Мне нравится» playlist.
-///
-/// The `Playlist` model (`yandex-music 0.7.0`) carries no `is_favorite` flag —
-/// `visibility` is a plain string, `owner` just a `User` — so the only marker
-/// is the well-known kind: [`ApiService::fetch_liked_tracks`] hardcodes
-/// `kinds([3])` for the likes collection.
-pub(crate) const FAVORITE_PLAYLIST_KIND: u32 = 3;
-
-/// Resolves `(uid, kind)` of the «Мне нравится» system playlist via
-/// `fetch_all_playlists`: prefers `kind == 3`, falls back to a title
-/// heuristic. `None` when the list cannot be fetched or no candidate matches
-/// (caller falls back to [`liked_tracks_stream`]).
-pub(crate) async fn resolve_favorite_playlist_kind(ctx: &AppContext) -> Option<(i64, u32)> {
-    match ctx.core.api.fetch_all_playlists().await {
-        Ok(playlists) => {
-            if let Some(p) = playlists.iter().find(|p| p.kind == FAVORITE_PLAYLIST_KIND) {
-                return Some((p.uid as i64, p.kind));
-            }
-            playlists
-                .iter()
-                .find(|p| p.title.trim().to_lowercase().contains("мне нравится"))
-                .map(|p| (p.uid as i64, p.kind))
-        }
-        Err(e) => {
-            tracing::error!(error = ?e, "resolve_favorite_playlist_kind_failed");
-            None
-        }
-    }
-}
-
-/// Favorite-tracks details through the same [`crate::api::content::get_playlist_details`]
-/// path as any regular playlist (the web client treats «Избранное» as an
-/// ordinary playlist resolved via `playlistUuid`). `None` → fall back to
-/// [`liked_tracks_stream`].
-pub(crate) async fn get_favorite_playlist_details(
-    ctx: &AppContext,
-    query: Option<String>,
-) -> Option<PlaylistDetailsDto> {
-    let (uid, kind) = resolve_favorite_playlist_kind(ctx).await?;
-    crate::api::content::get_playlist_details(ctx, uid, kind, query).await
 }
 
 /// Streams the liked-tracks collection in sequences of [`LikedTracksEvent`]:

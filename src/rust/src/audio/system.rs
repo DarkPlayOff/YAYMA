@@ -751,8 +751,6 @@ impl AudioSystem {
             AudioMessage::SetTransientVolumeGain(gain) => {
                 self.controller.set_transient_volume_gain(gain)
             }
-            AudioMessage::ToggleMute => self.controller.toggle_mute(),
-
             AudioMessage::PlayTrack(track) => {
                 self.pre_room = None;
                 self.begin_context_change();
@@ -821,12 +819,6 @@ impl AudioSystem {
                 self.begin_context_change();
                 self.load_context(ctx, tracks, index).await;
             }
-            AudioMessage::LoadTracks(tracks) => {
-                self.pre_room = None;
-                self.begin_context_change();
-                self.load_standalone(im::Vector::from(tracks), false, Duration::ZERO)
-                    .await
-            }
             AudioMessage::QueueTrack(track) => self.queue.queue_track(track),
             AudioMessage::PlayTrackNext(track) => self.queue.play_next(track),
             AudioMessage::RemoveFromQueue(idx) => self.queue.remove_track(idx),
@@ -869,16 +861,6 @@ impl AudioSystem {
                         .fetch_playlist_context(kind, None)
                         .await
                         .map_err(|e| format!("Failed to load playlist: {e}"))
-                });
-            }
-            AudioMessage::PlayAlbum(album_id) => {
-                let generation = self.begin_context_change();
-                let yandex = self.yandex.clone();
-                self.spawn_fetch_context(generation, move || async move {
-                    yandex
-                        .fetch_album_context(album_id, None)
-                        .await
-                        .map_err(|e| format!("Failed to load album: {e}"))
                 });
             }
             AudioMessage::PlayAlbumTrack(aid, tid) => {
@@ -1291,10 +1273,6 @@ impl AudioSystem {
 
     pub fn send_wave_unlike(&mut self, track: &Track) {
         self.send_wave_track_with_post("unlike", track, WavePostAction::None);
-    }
-
-    pub fn send_wave_dislike(&mut self, track: &Track) {
-        self.send_wave_track_with_post("dislike", track, WavePostAction::Refresh);
     }
 
     pub async fn send_wave_dislike_skip(&mut self, track: &Track) {

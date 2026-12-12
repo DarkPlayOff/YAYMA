@@ -2,15 +2,9 @@ use super::*;
 use yandex_music::api::{
     album::{add_liked_album::AddLikedAlbumOptions, remove_liked_album::RemoveLikedAlbumOptions},
     artist::{
-        add_disliked_artist::AddDislikedArtistOptions, add_liked_artist::AddLikedArtistOptions,
-        remove_disliked_artist::RemoveDislikedArtistOptions,
-        remove_liked_artist::RemoveLikedArtistOptions,
+        add_liked_artist::AddLikedArtistOptions, remove_liked_artist::RemoveLikedArtistOptions,
     },
     collection::sync_liked_tracks::{LikedTracksSync as LibrarySync, SyncLikedTracksOptions},
-    playlist::{
-        add_liked_playlist::AddLikedPlaylistOptions,
-        remove_liked_playlist::RemoveLikedPlaylistOptions,
-    },
     track::{
         add_disliked_tracks::AddDislikedTracksOptions, add_liked_tracks::AddLikedTracksOptions,
         get_disliked_tracks::GetDislikedTracksOptions,
@@ -70,30 +64,6 @@ impl ApiService {
     pub async fn remove_like_artist(&self, artist_id: String) -> Result<()> {
         let opts = RemoveLikedArtistOptions::new(self.user_id, artist_id);
         self.client.remove_liked_artist(&opts).await?;
-        Ok(())
-    }
-
-    pub async fn add_dislike_artist(&self, artist_id: String) -> Result<()> {
-        let opts = AddDislikedArtistOptions::new(self.user_id, artist_id);
-        self.client.add_disliked_artist(&opts).await?;
-        Ok(())
-    }
-
-    pub async fn remove_dislike_artist(&self, artist_id: String) -> Result<()> {
-        let opts = RemoveDislikedArtistOptions::new(self.user_id, artist_id);
-        self.client.remove_disliked_artist(&opts).await?;
-        Ok(())
-    }
-
-    pub async fn add_like_playlist(&self, owner_uid: u64, kind: u32) -> Result<()> {
-        let opts = AddLikedPlaylistOptions::new(self.user_id, owner_uid, kind);
-        self.client.add_liked_playlist(&opts).await?;
-        Ok(())
-    }
-
-    pub async fn remove_like_playlist(&self, owner_uid: u64, kind: u32) -> Result<()> {
-        let opts = RemoveLikedPlaylistOptions::new(self.user_id, owner_uid, kind);
-        self.client.remove_liked_playlist(&opts).await?;
         Ok(())
     }
 

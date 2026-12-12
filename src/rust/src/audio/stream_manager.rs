@@ -33,7 +33,6 @@ impl PreparedStream {
         let stream_info = StreamInfo {
             codec: Some(codec),
             bitrate_kbps,
-            sample_rate_hz: Some(session.sample_rate_hz),
             bits_per_sample: session.bits_per_sample,
         };
         Self {
@@ -302,7 +301,6 @@ impl StreamManager {
             client,
             url,
             mirror_urls,
-            Arc::clone(&progress),
             Arc::clone(&buffering),
             duration_ms,
         )

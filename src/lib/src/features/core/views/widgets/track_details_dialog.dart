@@ -150,8 +150,6 @@ class _TrackDetailsDialogState extends State<TrackDetailsDialog> {
 
   Widget _buildDetails(BuildContext context, TrackDetailsDto details) {
     final music = details.musicAuthors.where((a) => a != '-').toList();
-    final lyrics = details.lyricsAuthors.where((a) => a != '-').toList();
-    final platforms = details.sourcePlatforms.where((a) => a != '-').toList();
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -170,10 +168,6 @@ class _TrackDetailsDialogState extends State<TrackDetailsDialog> {
           _buildInfoRow(context, 'Лейбл', details.label!),
         if (music.isNotEmpty)
           _buildInfoRow(context, 'Автор музыки', music.join(', ')),
-        if (lyrics.isNotEmpty)
-          _buildInfoRow(context, 'Автор текста', lyrics.join(', ')),
-        if (platforms.isNotEmpty)
-          _buildInfoRow(context, 'Источник фонограммы', platforms.join(', ')),
       ],
     );
   }

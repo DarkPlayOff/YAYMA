@@ -1,6 +1,4 @@
-use crate::api::models::{
-    InitialSettingsDto, PlaybackProgressDto, PlaybackState, SimpleTrackDto, UserAccountDto,
-};
+use crate::api::models::{InitialSettingsDto, PlaybackProgressDto, PlaybackState, UserAccountDto};
 use crate::app::AppContext;
 use crate::app::settings::parse_setting;
 use crate::frb_generated::StreamSink;
@@ -22,8 +20,6 @@ pub enum AppEvent {
     PlaybackStateChanged(PlaybackState),
     PlaybackProgress(PlaybackProgressDto),
     VibeTick([f32; 26]),
-    LikedTracksChanged(Vec<SimpleTrackDto>),
-    AuthStatusChanged(bool),
     AccountUpdated(UserAccountDto),
     Notification(String, String), // Title, Message
     Error(String),
@@ -54,11 +50,6 @@ pub async fn get_cached_image_path(ctx: &AppContext, url: String) -> Option<Stri
         .await
         .ok()
         .map(|p| p.to_string_lossy().into_owned())
-}
-
-pub async fn prune_expired_cache(ctx: &AppContext) {
-    let cache = &ctx.core.http_cache;
-    let _ = cache.prune_expired().await;
 }
 
 pub async fn get_cache_size(ctx: &AppContext) -> i64 {
@@ -130,27 +121,11 @@ pub async fn set_custom_titlebar_enabled(ctx: &AppContext, enabled: bool) {
     }
 }
 
-pub async fn is_auto_hide_navbar_enabled(ctx: &AppContext) -> bool {
-    let mut db = ctx.core.db.lock().await;
-    db.load_setting("auto_hide_navbar")
-        .await
-        .unwrap_or(Some(false))
-        .unwrap_or(false)
-}
-
 pub async fn set_auto_hide_navbar_enabled(ctx: &AppContext, enabled: bool) {
     let mut db = ctx.core.db.lock().await;
     if let Err(e) = db.save_setting("auto_hide_navbar", &enabled).await {
         tracing::error!(key = "auto_hide_navbar", error = ?e, "save_setting_failed");
     }
-}
-
-pub async fn is_close_to_tray_enabled(ctx: &AppContext) -> bool {
-    let mut db = ctx.core.db.lock().await;
-    db.load_setting("close_to_tray")
-        .await
-        .unwrap_or(Some(true))
-        .unwrap_or(true)
 }
 
 pub async fn set_close_to_tray_enabled(ctx: &AppContext, enabled: bool) {

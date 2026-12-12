@@ -252,7 +252,6 @@ pub struct StreamingSession {
     pub source: BufferedStreamingSource,
     pub controller: StreamController,
     pub codec: String,
-    pub sample_rate_hz: u32,
     /// Native-FLAC STREAMINFO bit depth; `None` for lossy codecs and
     /// FLAC-in-MP4 containers (no cheap header to read).
     pub bits_per_sample: Option<u32>,
@@ -347,7 +346,6 @@ pub fn create_streaming_session<R: std::io::Read + std::io::Seek + Send + Sync +
         source,
         controller,
         codec,
-        sample_rate_hz: sample_rate.get(),
         bits_per_sample,
     })
 }

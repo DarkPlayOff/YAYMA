@@ -2,9 +2,7 @@ use crate::util::track::CleanId;
 use serde::{Deserialize, Serialize};
 pub use yandex_music::model::{album::Album, artist::Artist, playlist::Playlist, track::Track};
 
-pub const COVER_SIZE_SMALL: &str = "200x200";
 pub const COVER_SIZE_MEDIUM: &str = "600x600";
-pub const COVER_SIZE_LARGE: &str = "1000x1000";
 
 #[flutter_rust_bridge::frb(unignore)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -311,8 +309,6 @@ pub struct TrackDetailsDto {
     pub album: Option<String>,
     pub label: Option<String>,
     pub music_authors: Vec<String>,
-    pub lyrics_authors: Vec<String>,
-    pub source_platforms: Vec<String>,
 }
 
 #[flutter_rust_bridge::frb(ignore)]
@@ -341,8 +337,6 @@ impl TrackDetailsDto {
             album: album_title,
             label,
             music_authors,
-            lyrics_authors: Vec::new(),
-            source_platforms: Vec::new(),
         }
     }
 }
@@ -372,7 +366,6 @@ pub struct PlaybackState {
     pub is_playing: bool,
     pub is_buffering: bool,
     pub volume: u8,
-    pub is_muted: bool,
     pub repeat_mode: RepeatModeDto,
     pub is_shuffled: bool,
     pub queue_count: u32,
@@ -384,7 +377,6 @@ pub struct PlaybackState {
     pub current_wave_seeds: Vec<String>,
     pub codec: Option<String>,
     pub bitrate_kbps: Option<u32>,
-    pub sample_rate_hz: Option<u32>,
     pub bits_per_sample: Option<u32>,
     pub playback_context: Option<PlaybackContextDto>,
 }
@@ -573,7 +565,6 @@ impl SimplePlaylistDto {
 pub struct SavedStateDto {
     pub track_id: String,
     pub position_ms: u32,
-    pub is_playing: bool,
 }
 
 #[flutter_rust_bridge::frb(unignore)]
@@ -700,8 +691,6 @@ pub struct AudioEffectDto {
 #[flutter_rust_bridge::frb(unignore)]
 #[derive(thiserror::Error, Debug)]
 pub enum AppError {
-    #[error("Audio system not initialized")]
-    NotInitialized,
     #[error("API error: {0}")]
     ApiError(String),
     #[error("Database error: {0}")]
