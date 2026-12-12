@@ -103,7 +103,6 @@ async fn initialize_services(
         error_reporter,
         api_arc.clone(),
         db_arc.clone(),
-        http_cache.clone(),
         track_cache.clone(),
         shutdown_rx.clone(),
     )
@@ -143,6 +142,9 @@ async fn initialize_services(
 
     #[cfg(target_os = "windows")]
     crate::audio::taskbar::init(context.clone(), shutdown_rx.clone());
+    // Owns the taskbar preview's carousel: the cover and its queue neighbours.
+    #[cfg(target_os = "windows")]
+    crate::audio::thumbnail::init(context.clone(), shutdown_rx.clone());
 
     // macOS requires the manager to live on the main thread (see
     // app/hotkeys.rs); the app doesn't ship for macOS, so gate it out.

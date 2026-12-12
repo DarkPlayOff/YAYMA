@@ -24,6 +24,10 @@ pub mod system;
 pub mod taskbar;
 #[cfg(target_os = "windows")]
 pub mod thumbnail;
+#[cfg(target_os = "windows")]
+pub mod thumbnail_motion;
+#[cfg(target_os = "windows")]
+pub mod thumbnail_scene;
 pub mod util;
 pub mod vibe;
 pub mod yandex;

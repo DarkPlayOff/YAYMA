@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use im::Vector;
 use tokio::sync::watch;
@@ -13,6 +14,11 @@ pub struct AudioSignals {
     pub is_playing: Signal<bool>,
     pub is_stopped: Signal<bool>,
     pub is_buffering: Signal<bool>,
+    /// Shared with `AudioController::pause_requested`: true while an explicit
+    /// pause holds playback, false again on resume or a new track. Unlike
+    /// `is_playing` it does not blip on a track switch, so the taskbar cover
+    /// can tell a real pause from one.
+    pub pause_requested: Arc<AtomicBool>,
     pub current_track: Signal<Option<Track>>,
     pub current_track_id: Signal<Option<String>>,
     pub title: Signal<Option<String>>,
@@ -71,6 +77,7 @@ impl AudioSignals {
             is_playing: Signal::new(false),
             is_stopped: Signal::new(true),
             is_buffering: Signal::new(false),
+            pause_requested: Arc::new(AtomicBool::new(false)),
             current_track: Signal::new(None),
             current_track_id: Signal::new(None),
             title: Signal::new(None),

@@ -1,14 +1,37 @@
-use arc_swap::ArcSwapOption;
-use parking_lot::Mutex;
+//! Windows taskbar preview of the current track. DWM asks the window for an
+//! iconic bitmap (`WM_DWMSENDICONICTHUMBNAIL`, and its live preview sibling)
+//! and gets the latest frame of the cover carousel in `thumbnail_scene`.
+//!
+//! DWM only pulls: a new frame is shown after the app invalidates the previous
+//! one and DWM asks again. So the render thread paints every change into the
+//! bitmaps DWM already knows and follows up with `DwmInvalidateIconicBitmaps`;
+//! while something animates, that repeats at up to one frame per
+//! `FRAME_INTERVAL`.
+
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, LazyLock, OnceLock};
+use std::time::{Duration, Instant};
+
+use im::Vector;
+use parking_lot::Mutex;
+use tokio::sync::watch;
 use windows::{
     Win32::Foundation::*, Win32::Graphics::Dwm::*, Win32::Graphics::Gdi::*,
     Win32::Graphics::Imaging::*, Win32::System::Com::*,
     Win32::System::Threading::GetCurrentProcessId, Win32::UI::Shell::SetWindowSubclass,
     Win32::UI::Shell::*, Win32::UI::WindowsAndMessaging::*, core::*,
 };
+use yandex_music::model::track::Track;
+
+use super::thumbnail_motion::StablePlaying;
+use super::thumbnail_scene::{Carousel, Frame, MipImage, Slot, change_direction, paint};
+use crate::app::AppContext;
+use crate::audio::enums::RepeatMode;
+use crate::audio::queue::preview_neighbor;
+use crate::storage::cache::HttpCache;
 
 const SUBCLASS_ID: usize = 1337;
 const WM_APP_REMOTECALL: u32 = WM_APP + 1337;
@@ -16,252 +39,91 @@ const WM_APP_REMOTECALL: u32 = WM_APP + 1337;
 /// mailbox; the subclass runs it on the platform thread.
 pub const WM_APP_TASKBAR: u32 = WM_APP + 1338;
 
-/// Maximum number of DWM-requested sizes (thumbnail + live preview) tracked
-/// and pre-rendered by the background thread.
+/// Bitmaps DWM asked for, at most one per size (thumbnail, live preview).
 const MAX_READY_BITMAPS: usize = 4;
-
-struct CachedBitmap {
-    hbitmap_ptr: isize,
-    width: u32,
-    height: u32,
-}
-
-struct Cover {
-    hash: u64,
-    bytes: Arc<Vec<u8>>,
-}
-
-static READY_BITMAPS: LazyLock<Mutex<Vec<CachedBitmap>>> = LazyLock::new(|| Mutex::new(Vec::new()));
-static LAST_COVER: LazyLock<Mutex<Option<Cover>>> = LazyLock::new(|| Mutex::new(None));
-/// Sizes DWM has actually requested, newest first. Empty until the first
-/// taskbar hover, so the first render per size stays on the UI thread and
-/// every later cover change is prerendered off it.
-static REQUESTED_SIZES: LazyLock<Mutex<Vec<(u32, u32)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
-/// Hash of the cover currently (or last) shown via DWM, to skip redundant
-/// invalidations when SMTC re-reports the same track's artwork.
-static INVALIDATED_HASH: AtomicU64 = AtomicU64::new(0);
-/// Id of the newest `update_cover` call, assigned by the caller. A cover that
-/// loads slower than the next one must not win, so every stage checks it.
-static LAST_SEQ: AtomicU64 = AtomicU64::new(0);
-/// One-slot mailbox for the prerender thread: a newer job overwrites an older
-/// one instead of queueing, so a burst of tracks can't pile up cover bytes.
-static PENDING: LazyLock<ArcSwapOption<PrerenderJob>> = LazyLock::new(ArcSwapOption::empty);
+/// Upper bound of the carousel's frame rate. DWM asks for frames itself, so it
+/// may well show fewer.
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+/// Size the artwork is decoded at: the app already caches its covers as 400x400.
+const COVER_PRESET: &str = "400x400";
+const COVER_SIZE: u32 = 400;
+/// How long a cover that failed to download waits before it is tried again.
+const COVER_RETRY_DELAY: Duration = Duration::from_secs(60);
+/// Frames up to this size are painted on the spot when DWM first asks for
+/// them, so the thumbnail is there the moment it appears. Anything larger is
+/// the render thread's to paint: only the live preview asks for that, and it
+/// would be a visible stall on the window's own thread.
+const SYNC_PAINT_MAX_PIXELS: u32 = 512 * 256;
 
 thread_local! {
     static WIC_FACTORY: RefCell<Option<IWICImagingFactory>> = const { RefCell::new(None) };
 }
 
 static HOOK_HANDLE: AtomicIsize = AtomicIsize::new(0);
+/// Whether `hook_proc` managed to subclass the window; read back by `install`.
+static SUBCLASSED: AtomicBool = AtomicBool::new(false);
+/// Whether a track was ever handed to the carousel. Before that the preview
+/// stays DWM's own placeholder instead of an empty frame.
+static SHOWN: AtomicBool = AtomicBool::new(false);
+/// Set when the window registered a bitmap it did not paint itself, so the
+/// render thread gives it its first frame.
+static REPINT: AtomicBool = AtomicBool::new(false);
+/// The Flutter window, as a raw value: DWM is invalidated from the render
+/// thread, where `HWND` (not `Send`) cannot travel.
+static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 
-#[derive(Clone, Copy)]
-pub struct ThumbnailManager {
-    hwnd_ptr: isize,
+/// The carousel, shared by the feeder (tracks, play state), the render thread
+/// (decodes, samples) and the window proc (the first frame of a new size).
+/// The window's thread only ever `try_lock`s it: see `handle_iconic_request`.
+static SCENE: LazyLock<Mutex<Carousel>> = LazyLock::new(|| Mutex::new(Carousel::new()));
+
+/// One bitmap per size DWM asked for, holding the latest frame.
+static READY: LazyLock<Mutex<Vec<CachedBitmap>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+/// A top-down 32-bit premultiplied BGRA DIB in a size DWM asked for. The
+/// render thread repaints `bits` in place between two DWM requests.
+struct CachedBitmap {
+    // Raw GDI handle: HBITMAP is a plain pointer and not Send, while the
+    // bitmap lives in a static shared across threads.
+    hbitmap: isize,
+    width: u32,
+    height: u32,
+    bits: *mut u8,
 }
 
-/// Only a raw `HWND` value is stored; the manager itself owns no COM/GDI
-/// objects. Every Win32 call made with that handle (`IsWindow`,
-/// `DwmInvalidateIconicBitmaps`) is documented to be valid from any thread.
-// SAFETY: matches the guarantee above — the handle is only ever used from
-// calls that accept it cross-thread, and no owned object is shared.
-unsafe impl Send for ThumbnailManager {}
-// SAFETY: same as the `Send` impl above; `&ThumbnailManager` only reads that handle.
-unsafe impl Sync for ThumbnailManager {}
+// SAFETY: a GDI handle and the pointer into the DIB it owns are plain values;
+// every access happens under `READY`.
+unsafe impl Send for CachedBitmap {}
 
-impl ThumbnailManager {
-    pub fn new(hwnd_raw: *mut std::ffi::c_void) -> Option<Self> {
-        let target_hwnd = if hwnd_raw.is_null() {
-            get_flutter_hwnd()?
-        } else {
-            HWND(hwnd_raw.cast())
-        };
-
-        // `SetWindowsHookExW` runs `hook_proc` on the target thread's message
-        // loop, which is where the DWM attributes and the subclass must be set.
-        // SAFETY: `target_hwnd` comes from `get_flutter_hwnd` and is a live window.
-        let thread_id = unsafe { GetWindowThreadProcessId(target_hwnd, None) };
-        if thread_id == 0 {
-            return None;
-        }
-        let hook =
-            // SAFETY: no DLL module is passed (`None`), so the hook lives in this
-            // process and is removed before the module unloads.
-            match unsafe { SetWindowsHookExW(WH_CALLWNDPROC, Some(hook_proc), None, thread_id) } {
-                Ok(hook) => hook,
-                Err(e) => {
-                    tracing::warn!(?e, "thumbnail_hook_install_failed");
-                    return None;
-                }
-            };
-        // SAFETY: `hook` is the live hook handle just installed and `target_hwnd`
-        // is a live window; `SendMessageW` blocks until the target thread runs
-        // `hook_proc`, which is what installs the DWM attributes on that thread.
+impl Drop for CachedBitmap {
+    fn drop(&mut self) {
+        // SAFETY: the handle was created for this value and is released once,
+        // while `READY` is held, so no DWM call is reading the bitmap.
         unsafe {
-            HOOK_HANDLE.store(hook.0 as isize, Ordering::Relaxed);
-            let _ = SendMessageW(
-                target_hwnd,
-                WM_APP_REMOTECALL,
-                Some(WPARAM(0)),
-                Some(LPARAM(0)),
-            );
+            let _ = DeleteObject(HBITMAP(self.hbitmap as *mut _).into());
         }
+    }
+}
 
-        Some(Self {
-            hwnd_ptr: target_hwnd.0 as isize,
+/// Wires the taskbar preview to the audio stack: installs the window side and
+/// starts feeding the carousel. Call once after `AppContext` is built.
+pub fn init(ctx: AppContext, shutdown_rx: watch::Receiver<bool>) {
+    tokio::spawn(async move {
+        // The window side rides the window's own thread (see `hook_proc`), and
+        // the cross-thread `SendMessageW` must not park a runtime worker.
+        let installed = tokio::task::spawn_blocking(|| {
+            let Some(hwnd) = get_flutter_hwnd() else {
+                return false;
+            };
+            MAIN_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+            install(hwnd)
         })
-    }
-
-    /// Hand a freshly loaded cover to the thumbnail pipeline. `seq` must grow
-    /// monotonically across calls, otherwise a slow load overwrites a newer
-    /// cover (or is discarded as stale).
-    pub fn update_cover(&self, seq: u64, img_bytes: Vec<u8>) {
-        if LAST_SEQ.fetch_max(seq, Ordering::Relaxed) > seq {
-            return;
+        .await
+        .unwrap_or(false);
+        if installed {
+            feed(ctx, shutdown_rx).await;
         }
-        let hash = cover_hash(&img_bytes);
-        if INVALIDATED_HASH.load(Ordering::Relaxed) == hash {
-            return;
-        }
-
-        let bytes = Arc::new(img_bytes);
-        *LAST_COVER.lock() = Some(Cover {
-            hash,
-            bytes: bytes.clone(),
-        });
-
-        // Live bitmaps are replaced only after new ones are ready, so the
-        // preview never flashes empty in between.
-        let sizes = REQUESTED_SIZES.lock().clone();
-        if sizes.is_empty() {
-            // DWM never asked yet; the first request decodes LAST_COVER inline.
-            INVALIDATED_HASH.store(hash, Ordering::Relaxed);
-            return;
-        }
-
-        enqueue_prerender(PrerenderJob {
-            seq,
-            hash,
-            bytes,
-            hwnd: self.hwnd_ptr,
-        });
-    }
-}
-
-struct PrerenderJob {
-    seq: u64,
-    hash: u64,
-    bytes: Arc<Vec<u8>>,
-    hwnd: isize,
-}
-
-fn enqueue_prerender(job: PrerenderJob) {
-    PENDING.store(Some(Arc::new(job)));
-    let _ = wake_sender().send(());
-}
-
-fn wake_sender() -> &'static std::sync::mpsc::Sender<()> {
-    static SENDER: OnceLock<std::sync::mpsc::Sender<()>> = OnceLock::new();
-    SENDER.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<()>();
-        if let Err(e) = std::thread::Builder::new()
-            .name("thumbnail-prerender".into())
-            .spawn(move || prerender_loop(rx))
-        {
-            // Without the thread the sync path in `handle_iconic_request`
-            // still works, just without prerendering.
-            tracing::warn!(?e, "thumbnail_prerender_spawn_failed");
-        }
-        tx
-    })
-}
-
-/// Decodes covers for the sizes DWM has been asking for, off the platform
-/// thread. The WIC decode of a JPEG cover takes tens of milliseconds; doing
-/// it inside `subclass_proc` used to stall the Flutter platform thread and
-/// starve DWM's iconic-bitmap requests (the "loading" glass in the preview).
-fn prerender_loop(rx: std::sync::mpsc::Receiver<()>) {
-    ensure_com();
-    while rx.recv().is_ok() {
-        let Some(job) = PENDING.swap(None) else {
-            continue;
-        };
-        if !is_current(&job) {
-            continue;
-        }
-
-        let sizes = REQUESTED_SIZES.lock().clone();
-        let mut installed_any = false;
-        for (tw, th) in sizes {
-            let Some(h) = create_hbitmap_from_wic(&job.bytes, tw, th) else {
-                tracing::warn!(tw, th, "thumbnail_decode_failed");
-                continue;
-            };
-            let mut ready = READY_BITMAPS.lock();
-            if !is_current(&job) {
-                // SAFETY: `h` is an HBITMAP we created for this job and never
-                // handed to DWM, so this is the only owner releasing it.
-                unsafe {
-                    let _ = DeleteObject(HBITMAP(h.0.cast()).into());
-                }
-                break;
-            }
-            replace_ready_bitmap(&mut ready, tw, th, h);
-            installed_any = true;
-        }
-
-        if installed_any {
-            INVALIDATED_HASH.store(job.hash, Ordering::Relaxed);
-            let hwnd = HWND(job.hwnd as *mut _);
-            // SAFETY: `hwnd` was captured from the live Flutter window; both calls
-            // are documented to accept a stale handle and return an error instead.
-            unsafe {
-                if IsWindow(Some(hwnd)).as_bool() {
-                    let _ = DwmInvalidateIconicBitmaps(hwnd);
-                }
-            }
-        }
-    }
-}
-
-/// A newer cover arrived while this job was queued or decoding.
-fn is_current(job: &PrerenderJob) -> bool {
-    job.seq >= LAST_SEQ.load(Ordering::Relaxed)
-        && LAST_COVER.lock().as_ref().map(|c| c.hash) == Some(job.hash)
-}
-
-/// Replace (or add) the cached bitmap for `(tw, th)`, deleting the evicted
-/// HBITMAP. Caller holds `READY_BITMAPS`.
-fn replace_ready_bitmap(ready: &mut Vec<CachedBitmap>, tw: u32, th: u32, h: HBITMAP) {
-    if let Some(pos) = ready.iter().position(|c| c.width == tw && c.height == th) {
-        let old = ready.remove(pos);
-        // SAFETY: `old` was removed from the ready list, so no live request can
-        // still hand this bitmap to DWM; we are its last owner.
-        unsafe {
-            let _ = DeleteObject(HBITMAP(old.hbitmap_ptr as *mut _).into());
-        }
-    } else if ready.len() >= MAX_READY_BITMAPS {
-        let old = ready.remove(0);
-        // SAFETY: same as above — evicted from the list before being freed.
-        unsafe {
-            let _ = DeleteObject(HBITMAP(old.hbitmap_ptr as *mut _).into());
-        }
-    }
-    ready.push(CachedBitmap {
-        hbitmap_ptr: h.0 as isize,
-        width: tw,
-        height: th,
     });
-}
-
-fn set_iconic_bitmap(hwnd: HWND, msg: u32, h: HBITMAP) {
-    // SAFETY: `hwnd`/`h` belong to a thumbnail request DWM just delivered, and the
-    // bitmap is still owned by us here; DWM copies it during the call.
-    unsafe {
-        if msg == WM_DWMSENDICONICTHUMBNAIL {
-            let _ = DwmSetIconicThumbnail(hwnd, h, 0);
-        } else {
-            let _ = DwmSetIconicLivePreviewBitmap(hwnd, h, None, 0);
-        }
-    }
 }
 
 pub fn get_flutter_hwnd() -> Option<HWND> {
@@ -298,6 +160,42 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
     }
 }
 
+/// Turns the window into one that provides its own taskbar preview: DWM asks
+/// it for bitmaps and the subclass answers. Returns false when the window
+/// could not be subclassed.
+fn install(target_hwnd: HWND) -> bool {
+    // `SetWindowsHookExW` runs `hook_proc` on the target thread's message
+    // loop, which is where the DWM attributes and the subclass must be set.
+    // SAFETY: `target_hwnd` comes from `get_flutter_hwnd` and is a live window.
+    let thread_id = unsafe { GetWindowThreadProcessId(target_hwnd, None) };
+    if thread_id == 0 {
+        return false;
+    }
+    // SAFETY: no DLL module is passed (`None`), so the hook lives in this
+    // process and is removed before the module unloads.
+    let hook = match unsafe { SetWindowsHookExW(WH_CALLWNDPROC, Some(hook_proc), None, thread_id) }
+    {
+        Ok(hook) => hook,
+        Err(e) => {
+            tracing::warn!(?e, "thumbnail_hook_install_failed");
+            return false;
+        }
+    };
+    // SAFETY: `hook` is the live hook handle just installed and `target_hwnd`
+    // is a live window; `SendMessageW` blocks until the target thread runs
+    // `hook_proc`, which installs the DWM attributes on that thread.
+    unsafe {
+        HOOK_HANDLE.store(hook.0 as isize, Ordering::Relaxed);
+        let _ = SendMessageW(
+            target_hwnd,
+            WM_APP_REMOTECALL,
+            Some(WPARAM(0)),
+            Some(LPARAM(0)),
+        );
+    }
+    SUBCLASSED.load(Ordering::SeqCst)
+}
+
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: with `code >= 0` the hook is documented to receive a valid
     // `CWPSTRUCT` in `lparam`. The hook unhooks itself before this module
@@ -312,9 +210,12 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
 
                 let _ = DwmSetWindowAttribute(hwnd, DWMWA_FORCE_ICONIC_REPRESENTATION, attr_ptr, 4);
                 let _ = DwmSetWindowAttribute(hwnd, DWMWA_HAS_ICONIC_BITMAP, attr_ptr, 4);
-                if !SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0).as_bool() {
+                let subclassed =
+                    SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0).as_bool();
+                if !subclassed {
                     tracing::warn!("thumbnail_subclass_failed");
                 }
+                SUBCLASSED.store(subclassed, Ordering::SeqCst);
 
                 let hook = HOOK_HANDLE.swap(0, Ordering::Relaxed);
                 if hook != 0 {
@@ -352,9 +253,8 @@ unsafe extern "system" fn subclass_proc(
     }
 }
 
-/// Bitmap size DWM asked for, clamped so a full-window live preview doesn't
-/// stall the platform thread with a one-off synchronous decode. DWM scales
-/// whatever it gets to the requested box.
+/// Bitmap size DWM asked for, clamped so a full-window live preview stays
+/// cheap. DWM scales whatever it gets to the requested box.
 ///
 /// # Safety
 /// `hwnd` must be a live window of this process, called on its owning thread.
@@ -389,87 +289,287 @@ unsafe fn iconic_request_size(hwnd: HWND, msg: u32, lparam: LPARAM) -> Option<(u
 
 /// Answer a DWM request for the iconic thumbnail / live preview bitmap.
 ///
-/// Steady state: the background prerender thread has already built a bitmap
-/// for this size, so this only swaps a pointer. First-ever request for a size
-/// still decodes synchronously (once), then caches.
+/// Steady state the render thread has already painted this size, so this only
+/// hands DWM the bitmap. The first request for a thumbnail-sized frame paints
+/// it right here: leaving DWM's "loading" glass up until the render thread
+/// catches up is what a flash of it on every first hover looks like.
+///
+/// This runs on the window's own thread, so it never waits: both locks are
+/// only tried. The feeder and the render thread own the carousel, and one of
+/// them holding it at this instant has to cost a frame, not the window. DWM
+/// then keeps what it has and asks again after the next `invalidate`.
 fn handle_iconic_request(hwnd: HWND, msg: u32, tw: u32, th: u32) -> LRESULT {
-    record_requested_size(tw, th);
-
-    let mut ready = READY_BITMAPS.lock();
-    // Held across the DWM call so the prerender thread can't evict and
-    // `DeleteObject` this HBITMAP while `DwmSetIconic*` is using it.
-    if let Some(cached) = ready.iter().find(|c| c.width == tw && c.height == th) {
-        set_iconic_bitmap(hwnd, msg, HBITMAP(cached.hbitmap_ptr as *mut _));
+    let Some(mut ready) = READY.try_lock() else {
         return LRESULT(0);
-    }
-
-    let bytes = LAST_COVER.lock().as_ref().map(|c| c.bytes.clone());
-    if let Some(bytes) = bytes
-        && let Some(h) = create_hbitmap_from_wic(&bytes, tw, th)
+    };
+    // Held across the DWM call: the render thread repaints these DIBs in
+    // place and must not touch one while DWM reads it. Dropping an evicted
+    // bitmap under the same lock keeps its `DeleteObject` behind any call
+    // that still names it.
+    if let Some(bitmap) = ready
+        .iter()
+        .find(|bitmap| bitmap.width == tw && bitmap.height == th)
     {
-        replace_ready_bitmap(&mut ready, tw, th, h);
-        set_iconic_bitmap(hwnd, msg, h);
+        return show(hwnd, msg, bitmap);
     }
 
-    // Without a bitmap DWM keeps showing its default loading glass and
-    // re-requests later; returning 0 is the documented behavior.
+    let Some(mut bitmap) = create_bitmap(tw, th) else {
+        // Without a bitmap DWM keeps showing its default loading glass and
+        // re-requests later; returning 0 is the documented behavior.
+        return LRESULT(0);
+    };
+    let painted = tw * th <= SYNC_PAINT_MAX_PIXELS
+        && match SCENE.try_lock() {
+            Some(mut scene) => {
+                let now = Instant::now();
+                scene.tidy(now);
+                repaint(&mut bitmap, &scene.sample(now));
+                true
+            }
+            None => false,
+        };
+    let result = if painted {
+        show(hwnd, msg, &bitmap)
+    } else {
+        LRESULT(0)
+    };
+    // The size is known from here on: the render thread repaints this bitmap
+    // and makes DWM ask again whenever the carousel changes.
+    if ready.len() >= MAX_READY_BITMAPS {
+        ready.remove(0);
+    }
+    ready.push(bitmap);
+    drop(ready);
+    if !painted {
+        REPINT.store(true, Ordering::SeqCst);
+        wake_render();
+    }
+    result
+}
+
+/// Hands DWM a painted bitmap, unless nothing was ever on screen: until the
+/// first track DWM keeps its own placeholder, as it always did.
+fn show(hwnd: HWND, msg: u32, bitmap: &CachedBitmap) -> LRESULT {
+    if SHOWN.load(Ordering::SeqCst) {
+        set_iconic_bitmap(hwnd, msg, bitmap)
+    } else {
+        LRESULT(0)
+    }
+}
+
+fn set_iconic_bitmap(hwnd: HWND, msg: u32, bitmap: &CachedBitmap) -> LRESULT {
+    // SAFETY: `hwnd` belongs to a thumbnail request DWM just delivered and
+    // `bitmap` is still owned by `READY`, whose lock the caller holds, so
+    // DWM reads pixels nothing else is writing.
+    unsafe {
+        let hbitmap = HBITMAP(bitmap.hbitmap as *mut _);
+        if msg == WM_DWMSENDICONICTHUMBNAIL {
+            let _ = DwmSetIconicThumbnail(hwnd, hbitmap, 0);
+        } else {
+            let _ = DwmSetIconicLivePreviewBitmap(hwnd, hbitmap, None, 0);
+        }
+    }
     LRESULT(0)
 }
 
-fn record_requested_size(tw: u32, th: u32) {
-    let mut sizes = REQUESTED_SIZES.lock();
-    if sizes.contains(&(tw, th)) {
-        return;
+/// A zeroed top-down 32-bit DIB, the format `DwmSetIconicThumbnail` takes.
+fn create_bitmap(width: u32, height: u32) -> Option<CachedBitmap> {
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width as i32,
+            biHeight: -(height as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: 0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // SAFETY: plain GDI calls. `bmi` describes `width * height` 32-bit
+    // pixels, which is the block `bits` then points into; the DC is released
+    // right after the section is created.
+    unsafe {
+        let hdc = GetDC(None);
+        if hdc.is_invalid() {
+            return None;
+        }
+        let mut bits = std::ptr::null_mut();
+        let hbitmap = CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0);
+        ReleaseDC(None, hdc);
+        let hbitmap = match hbitmap {
+            Ok(hbitmap) => hbitmap,
+            Err(_) => return None,
+        };
+        if bits.is_null() {
+            let _ = DeleteObject(hbitmap.into());
+            return None;
+        }
+        Some(CachedBitmap {
+            hbitmap: hbitmap.0 as isize,
+            width,
+            height,
+            bits: bits.cast(),
+        })
     }
-    sizes.insert(0, (tw, th));
-    // Keep only the sizes DWM currently asks for; `replace_ready_bitmap` drops
-    // the matching bitmap when it has to make room, so both stay in step.
-    sizes.truncate(MAX_READY_BITMAPS);
 }
 
-fn ensure_com() {
-    // CoInitializeEx is per-thread. The Flutter platform thread already runs
-    // STA, so MTA init there fails with RPC_E_CHANGED_MODE and is ignored;
-    // WIC objects are free-threaded either way. Skipping CoUninitialize is
-    // intentional: it would tear down COM under threads we don't own.
-    // SAFETY: `CoInitializeEx` on an already-initialized thread just returns a
-    // mode error, which is expected here and ignored.
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED | COINIT_DISABLE_OLE1DDE);
-    }
+/// Paints `frame` over whatever the bitmap showed.
+fn repaint(bitmap: &mut CachedBitmap, frame: &Frame) {
+    let len = (bitmap.width as usize * bitmap.height as usize) * 4;
+    // SAFETY: `bits` addresses the DIB section created for exactly this many
+    // bytes; it stays mapped until `Drop` deletes the bitmap.
+    let pixels = unsafe { std::slice::from_raw_parts_mut(bitmap.bits, len) };
+    paint(frame, bitmap.width, bitmap.height, pixels);
 }
 
-fn create_hbitmap_from_wic(bytes: &[u8], target_w: u32, target_h: u32) -> Option<HBITMAP> {
-    // SAFETY: every WIC/DWM call below is a plain COM/Win32 call on objects this
-    // function created and still owns, made on the thread that ran `ensure_com`.
-    // `dest_ptr` is only written inside the bounds of the DIB section allocated
-    // for `target_w * target_h` 32-bit pixels, using offsets derived from `size`
-    // clamped to `min(target_w, target_h)`.
-    unsafe {
-        ensure_com();
-        let factory = WIC_FACTORY.with(|f| {
-            if f.borrow().is_none() {
-                *f.borrow_mut() =
-                    CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok();
+/// Paints every change and every animation frame into the bitmaps DWM knows,
+/// then makes DWM ask for them again.
+///
+/// Each lock is held for a single step and released before the next one: the
+/// carousel and the bitmaps are never held across a decode or a wait, since
+/// the window's thread comes for both between them.
+fn render_loop(wake: Receiver<()>) {
+    ensure_com();
+    // Revision of the state the bitmaps were last painted from.
+    let mut painted: u64 = 0;
+    let mut last_frame: Option<Instant> = None;
+    // Reused frame buffer, painted outside `READY` (see below).
+    let mut scratch: Vec<u8> = Vec::new();
+
+    loop {
+        let (revision, animating) = {
+            let scene = SCENE.lock();
+            (scene.revision(), scene.is_animating(Instant::now()))
+        };
+        let asked = !READY.lock().is_empty();
+        if !asked {
+            // DWM never asked for a bitmap: there is nothing to repaint or
+            // invalidate. Decode queued artwork meanwhile, so it is ready
+            // when DWM does ask; decoding never delays a due frame (below).
+            painted = revision;
+            last_frame = None;
+            decode_pending();
+            wake.recv().ok();
+            continue;
+        }
+        // An animation is paced, a change is not: it goes out on the next
+        // loop, at worst one frame later if one is already due.
+        let now = Instant::now();
+        let due = last_frame.map_or(now, |at| at + FRAME_INTERVAL);
+        // A bitmap the window registered without painting it still shows its
+        // blank first frame.
+        let dirty = revision != painted || REPINT.swap(false, Ordering::SeqCst);
+        let wait = match (animating, dirty) {
+            (true, _) => Some(due),
+            (false, true) => Some(now),
+            (false, false) => None,
+        };
+        match wait {
+            None => {
+                // A cover that finished downloading while idle gets decoded
+                // here; if that changed the scene, loop round to paint it
+                // instead of blocking on a wake that already fired.
+                decode_pending();
+                if SCENE.lock().revision() != revision {
+                    continue;
+                }
+                if wake.recv().is_err() {
+                    return;
+                }
+                continue;
             }
-            f.borrow().clone()
-        })?;
+            Some(at) if at > now => {
+                // The pacing gap is idle time: spend it decoding.
+                decode_pending();
+                if wake.recv_timeout(at.saturating_duration_since(Instant::now()))
+                    == Err(RecvTimeoutError::Disconnected)
+                {
+                    return;
+                }
+                continue;
+            }
+            Some(_) => {}
+        }
 
+        let frame_start = Instant::now();
+        let (revision, frame) = {
+            let mut scene = SCENE.lock();
+            let now = Instant::now();
+            scene.tidy(now);
+            // Revision first: a change landing after this is still unpainted
+            // for the next loop, however it raced with the sampling.
+            (scene.revision(), scene.sample(now))
+        };
+        // Paint outside `READY`: holding it across a repaint makes the window
+        // thread's `try_lock` miss on nearly every frame while animating
+        // (back-to-back repaints leave it no gap), so DWM keeps the first
+        // frame it got. Only the copy into each DIB needs the lock.
+        let sizes: Vec<(u32, u32)> = READY
+            .lock()
+            .iter()
+            .map(|bitmap| (bitmap.width, bitmap.height))
+            .collect();
+        for (width, height) in &sizes {
+            let len = *width as usize * *height as usize * 4;
+            scratch.resize(len, 0);
+            paint(&frame, *width, *height, &mut scratch);
+            let mut ready = READY.lock();
+            if let Some(bitmap) = ready
+                .iter_mut()
+                .find(|bitmap| bitmap.width == *width && bitmap.height == *height)
+            {
+                // SAFETY: `bits` addresses the DIB created for exactly `len`
+                // bytes, as in `repaint`.
+                let pixels = unsafe { std::slice::from_raw_parts_mut(bitmap.bits, len) };
+                pixels.copy_from_slice(&scratch[..len]);
+            }
+        }
+        invalidate();
+        painted = revision;
+        // Pace from the frame's start, not its end: the period stays at the
+        // frame interval instead of interval-plus-paint-time, which judders
+        // whenever the paint time varies.
+        last_frame = Some(frame_start);
+        // Decode after painting: a slow cover delays the next frame, never
+        // this one.
+        decode_pending();
+    }
+}
+
+/// Decodes the artwork the feeder queued. WIC decode of a JPEG cover takes
+/// tens of milliseconds; doing it on the platform thread used to stall DWM's
+/// iconic-bitmap requests (the "loading" glass in the preview).
+fn decode_pending() {
+    Carousel::decode_pending(&SCENE, |key, bytes| {
+        decode_cover(bytes).or_else(|| {
+            tracing::warn!(url = %key, "thumbnail_cover_decode_failed");
+            None
+        })
+    });
+}
+
+/// Decodes artwork to a `COVER_SIZE` mip chain in premultiplied BGRA.
+fn decode_cover(bytes: &[u8]) -> Option<MipImage> {
+    // SAFETY: plain COM calls on objects created here, on the thread that ran
+    // `ensure_com`. `pixels` is sized for `COVER_SIZE` rows of `stride` bytes
+    // and only written by `CopyPixels` with that same stride.
+    unsafe {
+        let factory = wic_factory()?;
         let stream = SHCreateMemStream(Some(bytes))?;
         let decoder = factory
             .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
             .ok()?;
         let frame = decoder.GetFrame(0).ok()?;
 
-        let size = target_w.min(target_h);
-        if size == 0 {
-            return None;
-        }
-        let radius = (size as f32 * 0.12) as i32;
-
         let scaler = factory.CreateBitmapScaler().ok()?;
         scaler
-            .Initialize(&frame, size, size, WICBitmapInterpolationModeFant)
+            .Initialize(
+                &frame,
+                COVER_SIZE,
+                COVER_SIZE,
+                WICBitmapInterpolationModeFant,
+            )
             .ok()?;
 
         let converter = factory.CreateFormatConverter().ok()?;
@@ -484,142 +584,401 @@ fn create_hbitmap_from_wic(bytes: &[u8], target_w: u32, target_h: u32) -> Option
             )
             .ok()?;
 
-        let row_bytes = (size * 4) as usize;
-        let mut src = vec![0u8; row_bytes * size as usize];
+        let stride = COVER_SIZE * 4;
+        let mut pixels = vec![0u8; stride as usize * COVER_SIZE as usize];
         converter
             .CopyPixels(
                 &WICRect {
                     X: 0,
                     Y: 0,
-                    Width: size as i32,
-                    Height: size as i32,
+                    Width: COVER_SIZE as i32,
+                    Height: COVER_SIZE as i32,
                 },
-                row_bytes as u32,
-                &mut src,
+                stride,
+                &mut pixels,
             )
             .ok()?;
+        MipImage::from_premultiplied_bgra(COVER_SIZE, COVER_SIZE, pixels)
+    }
+}
 
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: target_w as i32,
-                biHeight: -(target_h as i32),
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: 0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-
-        let hdc = GetDC(None);
-        if hdc.is_invalid() {
-            return None;
+fn wic_factory() -> Option<IWICImagingFactory> {
+    // Cached per thread because COM objects are apartment-bound; the render
+    // thread is the only one decoding.
+    WIC_FACTORY.with(|factory| {
+        if factory.borrow().is_none() {
+            // SAFETY: plain COM call that hands back a new object.
+            *factory.borrow_mut() = unsafe {
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()
+            };
         }
-        let mut bits_ptr = std::ptr::null_mut();
-        let hbitmap_result =
-            CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0);
-        ReleaseDC(None, hdc);
-        let hbitmap = hbitmap_result.ok()?;
-        if bits_ptr.is_null() {
-            let _ = DeleteObject(hbitmap.into());
-            return None;
+        factory.borrow().clone()
+    })
+}
+
+fn ensure_com() {
+    // CoInitializeEx is per-thread. WIC objects are free-threaded, so MTA is
+    // enough for the render thread. Skipping CoUninitialize is intentional:
+    // the thread lives as long as the process.
+    // SAFETY: `CoInitializeEx` on an already-initialized thread just returns a
+    // mode error, which is expected here and ignored.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED | COINIT_DISABLE_OLE1DDE);
+    }
+}
+
+/// Wakes the render thread for a change outside its own frame clock.
+fn wake_render() {
+    let _ = render_wake().send(());
+}
+
+fn render_wake() -> &'static std::sync::mpsc::Sender<()> {
+    static SENDER: OnceLock<std::sync::mpsc::Sender<()>> = OnceLock::new();
+    SENDER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        if let Err(e) = std::thread::Builder::new()
+            .name("thumbnail-render".into())
+            .spawn(move || render_loop(rx))
+        {
+            // Without the thread DWM still gets the first frame of every size
+            // from `handle_iconic_request`; later changes and animations are lost.
+            tracing::warn!(?e, "thumbnail_render_spawn_failed");
         }
+        tx
+    })
+}
 
-        let dest_ptr = bits_ptr.cast::<u8>();
-        std::ptr::write_bytes(dest_ptr, 0, (target_w * target_h * 4) as usize);
+/// Tells DWM the bitmaps it has are out of date, so it asks again.
+fn invalidate() {
+    let raw = MAIN_HWND.load(Ordering::Relaxed);
+    if raw == 0 {
+        return;
+    }
+    let hwnd = HWND(raw as *mut _);
+    // SAFETY: `raw` was captured from the live Flutter window; the call is
+    // documented to accept a stale handle and return an error instead.
+    unsafe {
+        let _ = DwmInvalidateIconicBitmaps(hwnd);
+    }
+}
 
-        let (offset_x, offset_y) = ((target_w - size) / 2, (target_h - size) / 2);
+/// Follows the audio signals and keeps the carousel in step with playback.
+async fn feed(ctx: AppContext, mut shutdown_rx: watch::Receiver<bool>) {
+    let mut changed_rx = ctx.audio.signals.changed_rx.clone();
+    let mut feed = Feed::default();
+    feed.evaluate(&ctx);
 
-        for y in 0..size {
-            let dest_row_start = (((offset_y + y) * target_w + offset_x) * 4) as usize;
-            for x in 0..size {
-                let si = y as usize * row_bytes + (x * 4) as usize;
-                let a = (src[si + 3] as f32 * corner_coverage(size, radius, x, y)) as u8;
-
-                if a > 0 {
-                    let f = a as f32 / 255.0;
-                    let di = dest_row_start + (x * 4) as usize;
-                    *dest_ptr.add(di) = (src[si] as f32 * f) as u8;
-                    *dest_ptr.add(di + 1) = (src[si + 1] as f32 * f) as u8;
-                    *dest_ptr.add(di + 2) = (src[si + 2] as f32 * f) as u8;
-                    *dest_ptr.add(di + 3) = a;
+    loop {
+        tokio::select! {
+            res = changed_rx.changed() => {
+                if res.is_err() {
+                    break;
                 }
             }
+            _ = shutdown_rx.changed() => {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+            }
+            // A pause that was only being waited out becomes visible now, and
+            // a failed cover leaves its retry cooldown.
+            _ = until(feed.wake_deadline()) => {}
+        }
+        feed.evaluate(&ctx);
+    }
+}
+
+/// Resolves at `deadline`, or never without one.
+async fn until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline.into()).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// What the feeder remembers between two signal changes.
+#[derive(Default)]
+struct Feed {
+    stable: StablePlaying,
+    /// Covers last handed to the carousel: previous, current, next.
+    shown: Option<[Option<Slot>; 3]>,
+    /// The current track as of the previous change of it.
+    reported: Option<String>,
+    /// Artwork being downloaded, shared with the tasks downloading it.
+    loading: Arc<Mutex<HashSet<String>>>,
+    /// When artwork last failed to download, so a dead URL is not retried on
+    /// every signal but a dropped connection is not final either.
+    failed: Arc<Mutex<HashMap<String, Instant>>>,
+}
+
+impl Feed {
+    fn evaluate(&mut self, ctx: &AppContext) {
+        let signals = &ctx.audio.signals;
+        let now = Instant::now();
+
+        let requested = signals.pause_requested.load(Ordering::SeqCst);
+        // `update` first: with playback already resumed it clears the pending
+        // deadline itself, so `expire` cannot fire a stale pause over it.
+        let playing = self
+            .stable
+            .update(signals.is_playing.get(), requested, now)
+            .or_else(|| self.stable.expire(now));
+        if let Some(playing) = playing {
+            SCENE.lock().set_playing(playing, now);
+            wake_render();
         }
 
-        Some(hbitmap)
+        let queue = signals.queue.get();
+        let current = signals
+            .current_track
+            .with(|track| track.as_ref().map(Slot::from_track));
+        let repeat = signals.repeat_mode.get();
+        let (_, prev, next) =
+            neighbours(&queue, current.as_ref(), signals.queue_index.get(), repeat);
+        let shown = [prev, current, next];
+        if self.shown.as_ref() != Some(&shown) {
+            let current = shown[1].as_ref().map(|slot| slot.track_id.as_str());
+            let reported = self.reported.as_deref();
+            let direction = match current {
+                Some(current) if Some(current) != reported => {
+                    let ids: Vec<&str> = queue.iter().map(|track| track.id.as_str()).collect();
+                    change_direction(&ids, repeat == RepeatMode::All, reported, current)
+                }
+                _ => 0,
+            };
+            if shown[1].is_some() {
+                SHOWN.store(true, Ordering::SeqCst);
+            }
+            SCENE.lock().set_tracks(
+                shown[0].clone(),
+                shown[1].clone(),
+                shown[2].clone(),
+                direction,
+                now,
+            );
+            wake_render();
+            if current != reported {
+                self.reported = current.map(str::to_owned);
+            }
+            self.shown = Some(shown);
+        }
+        self.load_covers(ctx);
+    }
+
+    /// Makes sure every cover on screen is decoded or on its way. A neighbour
+    /// the app never showed is downloaded for it, the way the full player
+    /// pre-warms the covers it can swipe to.
+    fn load_covers(&mut self, ctx: &AppContext) {
+        let cache = Arc::clone(&ctx.core.http_cache);
+        let scene = SCENE.lock();
+        let mut loading = self.loading.lock();
+        let failed = self.failed.lock();
+        for slot in self.shown.iter().flatten().flatten() {
+            let Some(key) = &slot.cover else {
+                continue;
+            };
+            let cooling_down = failed
+                .get(key)
+                .is_some_and(|failed| failed.elapsed() < COVER_RETRY_DELAY);
+            if scene.has_cover(key)
+                || scene.cover_failed(key)
+                || cooling_down
+                || !loading.insert(key.clone())
+            {
+                continue;
+            }
+            tokio::spawn(download(
+                Arc::clone(&cache),
+                Arc::clone(&self.loading),
+                Arc::clone(&self.failed),
+                key.clone(),
+            ));
+        }
+    }
+
+    /// When the oldest failed cover still on screen leaves its retry
+    /// cooldown, unless it is already being downloaded again. Without this
+    /// wakeup a failed cover is only retried on the next signal change, which
+    /// steady playback (progress ticks do not count) may not produce.
+    fn retry_deadline(&self) -> Option<Instant> {
+        let loading = self.loading.lock();
+        let failed = self.failed.lock();
+        self.shown
+            .iter()
+            .flatten()
+            .flatten()
+            .filter_map(|slot| slot.cover.as_ref())
+            .filter(|key| !loading.contains(*key))
+            .filter_map(|key| failed.get(key))
+            .map(|failed_at| *failed_at + COVER_RETRY_DELAY)
+            .min()
+    }
+
+    /// The next instant at which waiting alone changes what is shown: a
+    /// pending pause becoming visible, or a failed cover becoming retryable.
+    fn wake_deadline(&self) -> Option<Instant> {
+        self.stable
+            .deadline()
+            .into_iter()
+            .chain(self.retry_deadline())
+            .min()
     }
 }
 
-/// Alpha multiplier (0..=1) for the rounded corner at `(x, y)` of a
-/// `size`×`size` square with corner `radius`.
-fn corner_coverage(size: u32, radius: i32, x: u32, y: u32) -> f32 {
-    let r = radius.max(0) as u32;
-    if r == 0 {
-        return 1.0;
-    }
-    let is_top = y < r;
-    let is_bottom = y >= size.saturating_sub(r);
-    let is_left = x < r;
-    let is_right = x >= size.saturating_sub(r);
-    if !((is_top || is_bottom) && (is_left || is_right)) {
-        return 1.0;
-    }
-
-    let r_f = r as f32;
-    let cx = if is_left {
-        r_f
-    } else {
-        size as f32 - r_f - 1.0
+/// Brings one cover into the scene: from the HTTP cache when it is there
+/// already, downloaded into it otherwise.
+async fn download(
+    cache: Arc<HttpCache>,
+    loading: Arc<Mutex<HashSet<String>>>,
+    failed: Arc<Mutex<HashMap<String, Instant>>>,
+    key: String,
+) {
+    let bytes = match cache.get_file(&key).await {
+        Ok(path) => tokio::fs::read(path).await.ok(),
+        Err(error) => {
+            tracing::debug!(error = %error, url = %key, "thumbnail_cover_unavailable");
+            None
+        }
     };
-    let cy = if is_top { r_f } else { size as f32 - r_f - 1.0 };
-    let dist = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt();
-
-    if dist > r_f {
-        0.0
-    } else if dist > r_f - 1.0 {
-        r_f - dist
-    } else {
-        1.0
+    match bytes {
+        Some(bytes) => {
+            failed.lock().remove(&key);
+            SCENE.lock().queue_cover(&key, bytes);
+            wake_render();
+        }
+        None => {
+            failed.lock().insert(key.clone(), Instant::now());
+        }
     }
+    loading.lock().remove(&key);
 }
 
-fn cover_hash(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        hash ^= b as u64;
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
+/// The previous and next track around `current`, by the policy the app's
+/// cover hints use. Returns the queue index of `current` with them.
+fn neighbours(
+    queue: &Vector<Track>,
+    current: Option<&Slot>,
+    signalled: usize,
+    repeat: RepeatMode,
+) -> (usize, Option<Slot>, Option<Slot>) {
+    let count = queue.len();
+    if count == 0 {
+        return (signalled, None, None);
     }
-    hash
+    // The queue actor bumps `queue_index` just before playback publishes the
+    // next track, so only trust it while it names the track that plays.
+    let index = match current {
+        Some(current)
+            if queue
+                .get(signalled)
+                .is_none_or(|t| t.id != current.track_id) =>
+        {
+            queue
+                .iter()
+                .position(|t| t.id == current.track_id)
+                .unwrap_or(signalled)
+        }
+        _ => signalled,
+    };
+    let pick = |forward: bool| {
+        preview_neighbor(count, index, repeat, forward)
+            .and_then(|i| queue.get(i))
+            .map(Slot::from_track)
+            // Repeat-one replays the same track: there is no other cover to show.
+            .filter(|slot| Some(&slot.track_id) != current.map(|c| &c.track_id))
+    };
+    (index, pick(false), pick(true))
+}
+
+impl Slot {
+    fn from_track(track: &Track) -> Self {
+        Self {
+            track_id: track.id.clone(),
+            cover: crate::api::models::cover_ref(track, COVER_PRESET),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::track::test_track;
+
+    /// A 1x1 24-bit BMP: the smallest thing WIC decodes.
+    fn tiny_bmp() -> Vec<u8> {
+        let mut bmp = vec![b'B', b'M'];
+        bmp.extend_from_slice(&58u32.to_le_bytes()); // file size
+        bmp.extend_from_slice(&[0; 4]); // reserved
+        bmp.extend_from_slice(&54u32.to_le_bytes()); // first pixel row
+        bmp.extend_from_slice(&40u32.to_le_bytes()); // info header size
+        bmp.extend_from_slice(&1i32.to_le_bytes()); // width
+        bmp.extend_from_slice(&1i32.to_le_bytes()); // height
+        bmp.extend_from_slice(&1u16.to_le_bytes()); // planes
+        bmp.extend_from_slice(&24u16.to_le_bytes()); // bits per pixel
+        bmp.extend_from_slice(&[0; 24]); // the rest of the header
+        bmp.extend_from_slice(&[0, 0, 255, 0]); // one red pixel, the row padded
+        bmp
+    }
 
     #[test]
-    fn corners_are_transparent_and_the_middle_is_opaque() {
-        let (size, radius) = (100, 12);
-        assert_eq!(corner_coverage(size, radius, 0, 0), 0.0);
-        assert_eq!(corner_coverage(size, radius, size - 1, size - 1), 0.0);
-        assert_eq!(corner_coverage(size, radius, size / 2, size / 2), 1.0);
-        // First pixel past the corner arc is fully opaque.
+    fn decoding_a_cover_gives_the_carousel_back() {
+        // The decode step runs on a thread of its own, as it does for real.
+        // It must come back and leave the carousel free: stuck on it, it
+        // would hold the one lock the window's thread asks for.
+        SCENE.lock().queue_cover("test://cover", tiny_bmp());
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            ensure_com();
+            decode_pending();
+            let _ = done.send(());
+        });
+        finished
+            .recv_timeout(Duration::from_secs(60))
+            .expect("decode_pending did not return: it is stuck on the carousel");
+        let mut scene = SCENE
+            .try_lock()
+            .expect("the carousel is still locked after decoding");
+        assert!(scene.has_cover("test://cover"));
+        assert!(scene.take_pending_covers().is_empty());
+    }
+
+    #[test]
+    fn neighbours_follow_the_queue_of_the_track_that_plays() {
+        let queue: Vector<Track> = (0..4).map(|i| test_track(&format!("t{i}"))).collect();
+        let at = |i: usize| Slot::from_track(&queue[i]);
+
+        let (index, prev, next) = neighbours(&queue, Some(&at(2)), 2, RepeatMode::None);
+        assert_eq!(index, 2);
+        assert_eq!(prev, Some(at(1)));
+        assert_eq!(next, Some(at(3)));
+
+        // The queue actor already bumped `queue_index` while the old track
+        // still plays: the neighbours stay those of the track on screen.
+        let (_, prev, next) = neighbours(&queue, Some(&at(2)), 3, RepeatMode::None);
+        assert_eq!(prev, Some(at(1)));
+        assert_eq!(next, Some(at(3)));
+
+        // Nothing beyond the ends without repeat.
+        let (_, prev, next) = neighbours(&queue, Some(&at(0)), 0, RepeatMode::None);
+        assert_eq!((prev, next), (None, Some(at(1))));
+        let (_, prev, next) = neighbours(&queue, Some(&at(3)), 3, RepeatMode::None);
+        assert_eq!((prev, next), (Some(at(2)), None));
+
+        // Repeat-all wraps around.
+        let (_, _, next) = neighbours(&queue, Some(&at(3)), 3, RepeatMode::All);
+        assert_eq!(next, Some(at(0)));
+        let (_, prev, _) = neighbours(&queue, Some(&at(0)), 0, RepeatMode::All);
+        assert_eq!(prev, Some(at(3)));
+
+        // Repeat-one replays the same track: there is no other cover to show.
+        let (_, _, next) = neighbours(&queue, Some(&at(2)), 2, RepeatMode::Single);
+        assert_eq!(next, None);
+
+        // An empty queue has no neighbours at all.
+        let empty = Vector::new();
         assert_eq!(
-            corner_coverage(size, radius, radius as u32, radius as u32),
-            1.0
+            neighbours(&empty, None, 4, RepeatMode::All),
+            (4, None, None)
         );
-    }
-
-    #[test]
-    fn zero_radius_keeps_every_pixel() {
-        assert_eq!(corner_coverage(100, 0, 0, 0), 1.0);
-        assert_eq!(corner_coverage(100, 0, 99, 99), 1.0);
-    }
-
-    #[test]
-    fn cover_hash_tracks_content() {
-        assert_eq!(cover_hash(b"cover"), cover_hash(b"cover"));
-        assert_ne!(cover_hash(b"cover"), cover_hash(b"coveR"));
     }
 }

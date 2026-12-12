@@ -7,21 +7,9 @@ use crate::audio::commands::AudioMessage;
 use tokio::sync::mpsc;
 use yandex_music::model::track::Track;
 
-#[cfg(target_os = "windows")]
-use crate::audio::thumbnail::ThumbnailManager;
-
 pub struct SmtcManager {
     controls: MediaControls,
     _cmd_tx: mpsc::UnboundedSender<AudioMessage>,
-    // Only read by the Windows thumbnail path; unused on other platforms.
-    #[cfg(target_os = "windows")]
-    http_cache: std::sync::Arc<crate::storage::cache::HttpCache>,
-    #[cfg(target_os = "windows")]
-    thumbnail_manager: Option<ThumbnailManager>,
-    /// Incremented per metadata update so a slow cover load can't replace the
-    /// artwork of a track that was started after it.
-    #[cfg(target_os = "windows")]
-    cover_seq: u64,
 }
 
 impl Drop for SmtcManager {
@@ -36,9 +24,6 @@ impl Drop for SmtcManager {
 impl SmtcManager {
     pub fn new(
         cmd_tx: mpsc::UnboundedSender<AudioMessage>,
-        #[cfg_attr(not(target_os = "windows"), allow(unused_variables))] http_cache: std::sync::Arc<
-            crate::storage::cache::HttpCache,
-        >,
         current_track_id: crate::util::reactive::Signal<Option<String>>,
         is_playing: crate::util::reactive::Signal<bool>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
@@ -107,21 +92,9 @@ impl SmtcManager {
                 ))
             })?;
 
-        #[cfg(target_os = "windows")]
-        let thumbnail_manager = {
-            let thumbnail_hwnd = crate::audio::thumbnail::get_flutter_hwnd().map(|h| h.0);
-            thumbnail_hwnd.and_then(ThumbnailManager::new)
-        };
-
         Ok(Self {
             controls,
             _cmd_tx: cmd_tx,
-            #[cfg(target_os = "windows")]
-            http_cache,
-            #[cfg(target_os = "windows")]
-            thumbnail_manager,
-            #[cfg(target_os = "windows")]
-            cover_seq: 0,
         })
     }
 
@@ -141,21 +114,6 @@ impl SmtcManager {
             .cover_uri
             .as_ref()
             .map(|uri| format!("https://{}", uri.replace("%%", "400x400")));
-
-        #[cfg(target_os = "windows")]
-        if let (Some(url), Some(thumb_mgr)) = (&cover_url, self.thumbnail_manager) {
-            self.cover_seq = self.cover_seq.wrapping_add(1);
-            let seq = self.cover_seq;
-            let url_clone = url.clone();
-            let cache = self.http_cache.clone();
-            tokio::spawn(async move {
-                if let Ok(path) = cache.get_file(&url_clone).await
-                    && let Ok(bytes) = tokio::fs::read(path).await
-                {
-                    thumb_mgr.update_cover(seq, bytes);
-                }
-            });
-        }
 
         let metadata = MediaMetadata {
             title: Some(title),

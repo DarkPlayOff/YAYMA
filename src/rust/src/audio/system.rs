@@ -114,7 +114,6 @@ impl AudioSystem {
         error_sink: Arc<dyn Fn(String) + Send + Sync>,
         api: Arc<ApiService>,
         db: Arc<tokio::sync::Mutex<crate::db::AppDatabase>>,
-        _http_cache: Arc<crate::storage::cache::HttpCache>,
         track_cache: Arc<crate::storage::cache::TrackCache>,
         _shutdown_rx: tokio::sync::watch::Receiver<bool>,
     ) -> Result<(
@@ -188,7 +187,6 @@ impl AudioSystem {
             let (smtc_cmd_tx, smtc_cmd_rx) = mpsc::unbounded_channel();
             let smtc = Arc::new(Mutex::new(SmtcManager::new(
                 smtc_cmd_tx,
-                _http_cache.clone(),
                 signals.current_track_id.clone(),
                 signals.is_playing.clone(),
             )?));

@@ -184,7 +184,7 @@ impl AudioController {
             playback_generation: Arc::new(AtomicU64::new(0)),
             stream_error_retries: Arc::new(AtomicU8::new(0)),
             reload_in_flight: Arc::new(AtomicU8::new(0)),
-            pause_requested: Arc::new(AtomicBool::new(false)),
+            pause_requested: signals.pause_requested.clone(),
             transient_volume_gain: Arc::new(AtomicU8::new(100)),
             signals,
             effect_handles: Arc::new(RwLock::new(effect_handles)),
