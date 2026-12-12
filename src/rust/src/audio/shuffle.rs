@@ -112,13 +112,14 @@ impl ShuffleState {
         if !self.is_active || at >= self.index_map.len() {
             return;
         }
-        let source = self.index_map.remove(at);
         let Some(original) = self.original_queue.as_mut() else {
             return;
         };
+        let source = self.index_map[at];
         if source >= original.len() {
             return;
         }
+        self.index_map.remove(at);
         original.remove(source);
         for entry in &mut self.index_map {
             if *entry > source {
@@ -173,11 +174,13 @@ impl ShuffleState {
         let anchor = anchor.min(tracks.len() - 1);
         let current = tracks.remove(anchor);
         let mut map = std::mem::take(&mut self.index_map);
-        let current_entry = if anchor < map.len() {
-            map.remove(anchor)
-        } else {
-            0
-        };
+        // A short map would truncate the zip below and silently drop
+        // tracks; pad with identity entries so lengths stay consistent.
+        while map.len() < tracks.len() + 1 {
+            let n = map.len();
+            map.push(n);
+        }
+        let current_entry = map.remove(anchor);
 
         let mut rest: Vec<(Track, usize)> = tracks.into_iter().zip(map).collect();
         fastrand::shuffle(&mut rest);

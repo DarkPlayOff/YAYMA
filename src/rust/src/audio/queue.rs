@@ -445,12 +445,14 @@ impl QueueManager {
                     // `tracks` is the fetched prefix; keep the full prefix so
                     // Prev can go back to tracks before start_index.
                     let loaded_count = tracks.len().min(all_track_ids.len());
+                    // Unreachable today (reset() above cleared the pending
+                    // list), but never abort the load halfway: worst case
+                    // the lazy top-up simply does not happen.
                     if let Err(error) = self
                         .fetch
                         .set_pending_ids(all_track_ids.into_iter().skip(loaded_count).collect())
                     {
                         error!(?error, "pending_ids_update_failed");
-                        return None;
                     }
 
                     Self::install_loaded_queue(
@@ -784,9 +786,10 @@ impl QueueManager {
                 WaveTrackOutcome::Finished,
                 self.fetch.wave_batch_for(&track.id),
                 self.track_progress.current_position(),
-                track
-                    .duration
-                    .or_else(|| Some(self.track_progress.total_duration())),
+                track.duration.or_else(|| {
+                    let total = self.track_progress.total_duration();
+                    (total > std::time::Duration::ZERO).then_some(total)
+                }),
             ));
             self.wave_feedback_sent = true;
         }
@@ -837,11 +840,12 @@ impl QueueManager {
     /// Shared tail of the queue-insert operations.
     fn insert_into_queue(&mut self, track: Track, insert_at: usize) {
         let mut queue = self.signals.queue();
-        if insert_at <= queue.len() {
-            queue.insert(insert_at, track.clone());
-            self.signals.set_queue(queue);
-            self.shuffle.record_inserted(track, insert_at);
-        }
+        // Callers pass in-range indices; clamp anyway so a stale index
+        // appends instead of silently dropping the track.
+        let insert_at = insert_at.min(queue.len());
+        queue.insert(insert_at, track.clone());
+        self.signals.set_queue(queue);
+        self.shuffle.record_inserted(track, insert_at);
         self.signals.bump_revision();
         self.refill_wave_window(true);
         self.update_prefetch_interest();

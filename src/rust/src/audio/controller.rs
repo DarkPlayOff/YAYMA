@@ -595,15 +595,16 @@ impl AudioController {
         let Some(state) = self.claim_preheat(&track) else {
             return;
         };
-        self.publish_preheated(state);
 
+        // Swap first: publishing before a failed swap would point every
+        // signal at a track that never started. The parked player vanished
+        // meanwhile (engine recreated / monitor dropped it) — leave the
+        // signals alone; the monitor's empty-poll fallback recovers.
         if !self.engine.activate_preheat() {
-            // The parked player vanished (engine recreated between arming and
-            // the swap). Leave the signals alone; the monitor's empty-poll
-            // fallback recovers the advance.
             tracing::warn!("gapless_swap_failed");
             return;
         }
+        self.publish_preheated(state);
         // A hard swap cancels any fade animation still running.
         self.fade_epoch.fetch_add(1, Ordering::SeqCst);
         self.crossfade_active.store(false, Ordering::SeqCst);
@@ -645,6 +646,15 @@ impl AudioController {
             .unwrap_or(user_ms)
             .clamp(100, PREHEAT_AHEAD_MS);
 
+        // Swap first, publish second (same reason as activate_preheat): a
+        // failed swap must leave the outgoing track and all signals alone.
+        // The incoming player starts at zero gain, so nothing is audible
+        // until the ramp below.
+        if !self.engine.begin_crossfade() {
+            tracing::warn!("crossfade_swap_failed");
+            return;
+        }
+
         // The outgoing track's baked fade (its handle is still in the store
         // until the incoming one is published) must not stack with the ramp.
         if let Some(fade) = self.effect_handles.read().get("fade") {
@@ -656,11 +666,6 @@ impl AudioController {
         // Same for the incoming track's baked fade-in, just published.
         if let Some(fade) = self.effect_handles.read().get("fade") {
             fade.set_enabled(false);
-        }
-
-        if !self.engine.begin_crossfade() {
-            tracing::warn!("crossfade_swap_failed");
-            return;
         }
         // Any fade animation still running belongs to the past transition.
         let my_epoch = self.fade_epoch.fetch_add(1, Ordering::SeqCst) + 1;

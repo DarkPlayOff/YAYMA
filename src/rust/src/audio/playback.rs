@@ -217,7 +217,7 @@ struct EngineState {
 }
 
 pub struct PlaybackEngine {
-    state: parking_lot::RwLock<Option<EngineState>>,
+    state: parking_lot::RwLock<EngineState>,
     tx: tokio::sync::mpsc::Sender<crate::audio::commands::AudioMessage>,
 }
 
@@ -225,29 +225,22 @@ impl PlaybackEngine {
     pub fn new(
         tx: tokio::sync::mpsc::Sender<crate::audio::commands::AudioMessage>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let engine = Self {
-            state: parking_lot::RwLock::new(None),
+        let state = Self::open_engine_state(None, &tx)?;
+        Ok(Self {
+            state: parking_lot::RwLock::new(state),
             tx,
-        };
-        engine.recreate(None)?;
-        Ok(engine)
+        })
     }
 
-    pub fn recreate(
-        &self,
+    /// Opens a device stream without touching the current state, so a
+    /// failure here leaves the running engine untouched.
+    fn open_engine_state(
         device_name: Option<&str>,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        // Stop the old players while their device callback still runs: once
-        // the old MixerDeviceSink is dropped below, the queue drain is never
-        // signalled and boundary-watch threads blocked in `sleep_until_end`
-        // would leak with the whole old pipeline.
-        if let Some(state) = self.state.write().as_mut() {
-            state.players.stop();
-        }
-
+        tx: &tokio::sync::mpsc::Sender<crate::audio::commands::AudioMessage>,
+    ) -> Result<EngineState, Box<dyn std::error::Error + Send + Sync>> {
         let (device, stream_config, sample_format) = setup_device_config(device_name)?;
 
-        let tx_clone = self.tx.clone();
+        let tx_clone = tx.clone();
         let error_callback = move |err: rodio::cpal::Error| {
             match err.kind() {
                 // cpal already recovers an xrun internally (prepare/try_recover), so
@@ -272,12 +265,27 @@ impl PlaybackEngine {
         let sample_rate = actual.sample_rate();
         let channels = actual.channel_count();
 
-        *self.state.write() = Some(EngineState {
+        Ok(EngineState {
             _stream: stream,
             players: EnginePlayers::new(Arc::new(sink)),
             sample_rate,
             channels,
-        });
+        })
+    }
+
+    pub fn recreate(
+        &self,
+        device_name: Option<&str>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let new_state = Self::open_engine_state(device_name, &self.tx)?;
+
+        // Stop the old players while their device callback still runs: once
+        // the old MixerDeviceSink is dropped below, the queue drain is never
+        // signalled and boundary-watch threads blocked in `sleep_until_end`
+        // would leak with the whole old pipeline.
+        let mut guard = self.state.write();
+        guard.players.stop();
+        *guard = new_state;
         Ok(())
     }
 
@@ -292,10 +300,9 @@ impl PlaybackEngine {
     where
         S: Source<Item = f32> + Send + 'static,
     {
-        if let Some(state) = self.state.read().as_ref() {
-            let resampled = Self::wrap_source(state, source);
-            state.players.append(resampled);
-        }
+        let state = self.state.read();
+        let resampled = Self::wrap_source(&state, source);
+        state.players.append(resampled);
     }
 
     /// Parks the next track's source on a second, paused player attached to the
@@ -307,116 +314,73 @@ impl PlaybackEngine {
     where
         S: Source<Item = f32> + Send + 'static,
     {
-        let mut state_guard = self.state.write();
-        let Some(state) = state_guard.as_mut() else {
-            return;
-        };
-        let resampled = Self::wrap_source(state, source);
+        let mut state = self.state.write();
+        let resampled = Self::wrap_source(&state, source);
         let player = Player::connect_new(state._stream.mixer());
         player.append(resampled);
         state.players.park(player);
     }
 
     pub fn has_preheat(&self) -> bool {
-        self.state
-            .read()
-            .as_ref()
-            .map(|s| s.players.has_preheat())
-            .unwrap_or(false)
+        self.state.read().players.has_preheat()
     }
 
     pub fn drop_preheat(&self) {
-        if let Some(state) = self.state.write().as_mut() {
-            state.players.drop_preheat();
-        }
+        self.state.write().players.drop_preheat();
     }
 
     pub fn activate_preheat(&self) -> bool {
-        self.state
-            .write()
-            .as_mut()
-            .map(|s| s.players.activate_preheat())
-            .unwrap_or(false)
+        self.state.write().players.activate_preheat()
     }
 
     pub fn begin_crossfade(&self) -> bool {
-        self.state
-            .write()
-            .as_mut()
-            .map(|s| s.players.begin_crossfade())
-            .unwrap_or(false)
+        self.state.write().players.begin_crossfade()
     }
 
     pub fn finish_crossfade(&self) {
-        if let Some(state) = self.state.write().as_mut() {
-            state.players.finish_crossfade();
-        }
+        self.state.write().players.finish_crossfade();
     }
 
     pub fn set_fade(&self, sink_fade: f32, outgoing_fade: f32) {
-        if let Some(state) = self.state.write().as_mut() {
-            state.players.set_fade(sink_fade, outgoing_fade);
-        }
+        self.state
+            .write()
+            .players
+            .set_fade(sink_fade, outgoing_fade);
     }
 
     pub fn current_player(&self) -> Option<Arc<Player>> {
-        self.state
-            .read()
-            .as_ref()
-            .map(|s| s.players.current_player())
+        Some(self.state.read().players.current_player())
     }
 
     pub fn set_volume(&self, volume: f32) {
-        if let Some(state) = self.state.write().as_mut() {
-            state.players.set_volume(volume);
-        }
+        self.state.write().players.set_volume(volume);
     }
 
     pub fn pause(&self) {
-        if let Some(state) = self.state.read().as_ref() {
-            state.players.pause();
-        }
+        self.state.read().players.pause();
     }
 
     pub fn play(&self) {
-        if let Some(state) = self.state.read().as_ref() {
-            state.players.play();
-        }
+        self.state.read().players.play();
     }
 
     pub fn stop(&self) {
-        if let Some(state) = self.state.write().as_mut() {
-            state.players.stop();
-        }
+        self.state.write().players.stop();
     }
 
     pub fn is_empty(&self) -> bool {
-        self.state
-            .read()
-            .as_ref()
-            .map(|s| s.players.is_empty())
-            .unwrap_or(true)
+        self.state.read().players.is_empty()
     }
 
     pub fn pos(&self) -> std::time::Duration {
-        self.state
-            .read()
-            .as_ref()
-            .map(|s| s.players.pos())
-            .unwrap_or_default()
+        self.state.read().players.pos()
     }
 
     pub fn try_seek(
         &self,
         pos: std::time::Duration,
     ) -> std::result::Result<(), rodio::source::SeekError> {
-        if let Some(state) = self.state.read().as_ref() {
-            state.players.try_seek(pos)
-        } else {
-            Err(rodio::source::SeekError::NotSupported {
-                underlying_source: "Stream not initialized",
-            })
-        }
+        self.state.read().players.try_seek(pos)
     }
 }
 

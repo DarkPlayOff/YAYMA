@@ -89,12 +89,9 @@ pub fn build_timeline(
     let Some(track_duration_ms) = track_duration_ms else {
         return items;
     };
-    let Some(last) = items.last() else {
-        return items;
-    };
-    let Some(last_line) = &last.line else {
-        return items;
-    };
+    // The loop above pushed one item per line and always ends on a line item.
+    let last = items.last().expect("one item per line");
+    let last_line = last.line.as_ref().expect("loop ends on a line item");
     let line_end = last_line
         .words
         .last()

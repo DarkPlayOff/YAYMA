@@ -195,27 +195,27 @@ async fn download_track_to_destination(
     };
 
     let to_cache = matches!(&destination, DownloadDestination::Cache);
-    let dest_path = if to_cache {
-        let mut dir = ctx.core.track_cache.get_cache_dir().to_path_buf();
-        dir.push(format!("{}.{}", track_id, ext));
-        dir
-    } else {
-        let artist_name = dto
-            .artists
-            .first()
-            .map(|a| a.name.as_str())
-            .unwrap_or("Unknown Artist");
+    let dest_path = match destination {
+        DownloadDestination::Cache => {
+            let mut dir = ctx.core.track_cache.get_cache_dir().to_path_buf();
+            dir.push(format!("{}.{}", track_id, ext));
+            dir
+        }
+        DownloadDestination::Files { directory, prefix } => {
+            let artist_name = dto
+                .artists
+                .first()
+                .map(|a| a.name.as_str())
+                .unwrap_or("Unknown Artist");
+            let safe_base_name = sanitize_path_component(
+                &format!("{} - {}", artist_name, dto.title),
+                "Unknown Track",
+            );
 
-        let (directory, prefix) = match destination {
-            DownloadDestination::Files { directory, prefix } => (directory, prefix),
-            DownloadDestination::Cache => unreachable!(),
-        };
-        let safe_base_name =
-            sanitize_path_component(&format!("{} - {}", artist_name, dto.title), "Unknown Track");
-
-        let mut dir = directory;
-        dir.push(format!("{}{}.{}", prefix, safe_base_name, ext));
-        dir
+            let mut dir = directory;
+            dir.push(format!("{}{}.{}", prefix, safe_base_name, ext));
+            dir
+        }
     };
 
     let bytes = if to_cache {

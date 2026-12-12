@@ -530,7 +530,7 @@ impl AudioSystem {
     }
 
     // Single loader; `Some(generation)` enables the fetched-path
-    // generation guard (entry + right before applying state).
+    // generation guard at entry.
     async fn load_context_inner(
         &mut self,
         generation: Option<u64>,
@@ -546,15 +546,6 @@ impl AudioSystem {
 
         let in_wave = matches!(&ctx, crate::audio::queue::PlaybackContext::Wave(_));
         if let Some(track) = self.queue.load(ctx, tracks, index).await {
-            // Keep the check in the actor immediately before applying the loaded
-            // queue/controller state. ContextFetched messages are the only path
-            // where a background fetch can reach playback.
-            if let Some(g) = generation
-                && self.context_generation.load(Ordering::Acquire) != g
-            {
-                return;
-            }
-
             if in_wave {
                 self.send_wave_started();
             }
@@ -814,7 +805,12 @@ impl AudioSystem {
                 self.load_standalone(im::Vector::from(vec![track]), !was_playing, pos)
                     .await
             }
-            AudioMessage::LoadContext(ctx, tracks, index) => {
+            AudioMessage::LoadContext(ctx, tracks, index, generation) => {
+                // Offline resolution races like the fetched path: a newer
+                // click already bumped the generation past this one.
+                if self.context_generation.load(Ordering::Acquire) != generation {
+                    return;
+                }
                 self.pre_room = None;
                 self.begin_context_change();
                 self.load_context(ctx, tracks, index).await;
@@ -974,11 +970,12 @@ impl AudioSystem {
                             self.send_wave_dislike_skip(&track).await;
                         }
                     } else {
+                        // Not the playing track: report the dislike and drop
+                        // the upcoming window so the refetch excludes it.
+                        // The current track keeps playing — no advance.
                         let batch = self.queue.wave_batch_for_id(&track_id);
                         self.send_wave_feedback("dislike", Some(track_id), batch, None);
                         self.queue.refresh_wave_queue();
-                        self.advance_queue(AdvanceReason::Skipped(EndReason::Dislike))
-                            .await;
                     }
                 }
             }
@@ -1020,12 +1017,10 @@ impl AudioSystem {
                     .recreate_engine(device_name.as_deref())
                     .await
                 {
+                    // recreate opens the new device before touching the old
+                    // one, so on failure the current track keeps playing.
                     tracing::error!(error = %e, "audio_device_switch_failed");
                     (self.error_sink)(format!("Failed to switch audio device: {e}"));
-                    // recreate_engine already stopped the old players (to wake
-                    // boundary watchers); the old stream is still alive, so
-                    // rebuild the source on it instead of leaving silence.
-                    self.reload_track().await;
                     return;
                 }
                 let changed = self.signals.selected_device.get() != device_name;

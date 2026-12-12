@@ -318,18 +318,13 @@ impl Ping {
         }
     }
 
-    /// Matches a pong to the probe in flight and feeds the clock. Returns the
-    /// probe to send right away when the clock was unusable before, so the
-    /// room shows a number at join.
-    fn answer(
-        &mut self,
-        n: u64,
-        server_ms: i64,
-        clock: &mut proto::Clock,
-    ) -> Option<proto::ClientMsg<'static>> {
-        let (sent_n, sent_at) = self.in_flight?;
+    /// Matches a pong to the probe in flight and feeds the clock.
+    fn answer(&mut self, n: u64, server_ms: i64, clock: &mut proto::Clock) {
+        let Some((sent_n, sent_at)) = self.in_flight else {
+            return;
+        };
         if sent_n != n {
-            return None;
+            return;
         }
         let received = Instant::now();
         self.rtt_ms = Some(
@@ -338,10 +333,8 @@ impl Ping {
                 .as_millis()
                 .min(u128::from(u32::MAX)) as u32,
         );
-        let was_synced = clock.now_ms().is_some();
         clock.observe(server_ms, sent_at, received);
         self.in_flight = None;
-        (!was_synced).then(|| self.start())
     }
 }
 
@@ -493,10 +486,8 @@ impl<'a> Conn<'a> {
                 Ok(())
             }
             proto::ServerMsg::Pong { n, server_ms } => {
-                let Some(ping) = self.ping.answer(n, server_ms, &mut self.clock) else {
-                    return Ok(());
-                };
-                self.send(ws, &ping).await
+                self.ping.answer(n, server_ms, &mut self.clock);
+                Ok(())
             }
             proto::ServerMsg::Latency { entries } => {
                 emit(RoomEvent::Latency(
@@ -530,6 +521,12 @@ impl<'a> Conn<'a> {
     ) -> Step {
         *self.code = code.clone();
         self.role = Role::parse(&role);
+        if !self.role.joined() {
+            // Unknown role (protocol mismatch): fail the join instead of
+            // acking success into a session that can neither publish nor
+            // follow nor ping.
+            return Err(self.refused(format!("Неизвестная роль в комнате: {role}")));
+        }
         self.self_id = self_id;
         if host_token.is_some() {
             *self.host_token = host_token;

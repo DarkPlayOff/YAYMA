@@ -210,20 +210,20 @@ pub fn parse_ttml(ttml: &str) -> Vec<ParsedLine> {
             }
             Ok(Event::Text(t)) => {
                 let text = t.into_inner();
+                let after_span = just_closed_span && text.chars().any(|c| c.is_whitespace());
                 if let Some(frame) = span_stack.last_mut() {
-                    frame.text.push_str(&text);
-                } else if just_closed_span && text.chars().any(|c| c.is_whitespace()) {
-                    // Mark the last-closed sibling span as having a trailing
-                    // space, so word-merging treats the next span as a new word.
-                    if let Some(parent) = span_stack.last_mut() {
-                        if let Some(last) = parent.spans.last_mut() {
-                            last.trailing_space = true;
-                        }
-                    } else if let Some(p) = p_frame.as_mut()
-                        && let Some(last) = p.main_spans.last_mut()
-                    {
+                    // Whitespace right after a closed child span is a word
+                    // boundary for that child, even though the text itself
+                    // belongs to the parent frame.
+                    if after_span && let Some(last) = frame.spans.last_mut() {
                         last.trailing_space = true;
                     }
+                    frame.text.push_str(&text);
+                } else if after_span
+                    && let Some(p) = p_frame.as_mut()
+                    && let Some(last) = p.main_spans.last_mut()
+                {
+                    last.trailing_space = true;
                 }
             }
             Ok(Event::End(e)) => {
@@ -287,5 +287,21 @@ fn close_span(frame: SpanFrame, span_stack: &mut [SpanFrame], p_frame: &mut Opti
         parent.spans.push(span_info);
     } else if let Some(p) = p_frame.as_mut() {
         p.main_spans.push(span_info);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whitespace_between_nested_spans_is_a_word_boundary() {
+        let ttml = r#"<tt xmlns="http://www.w3.org/ns/ttml"><body><div>
+<p begin="0.000s" end="2.000s"><span begin="0.000s" end="1.000s">main</span><span role="x-bg" begin="0.500s" end="1.500s"><span begin="0.500s" end="0.900s">hel</span> <span begin="1.000s" end="1.400s">lo</span></span></p>
+</div></body></tt>"#;
+        let lines = parse_ttml(ttml);
+        assert_eq!(lines.len(), 2);
+        let bg_words: Vec<&str> = lines[1].words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(bg_words, ["hel", "lo"]);
     }
 }

@@ -241,8 +241,17 @@ impl Follower {
                 // gapless, crossfade and the cover carousel need.
                 let (mut tracks, index) = match published_queue.as_ref() {
                     Some(queue) if !queue.items.is_empty() => {
-                        let index = (queue.index as usize).min(queue.items.len() - 1);
-                        (room_tracks(queue), index)
+                        // Index into the filtered tracks, not raw items:
+                        // track_from_item may drop entries.
+                        let tracks = room_tracks(queue);
+                        let index =
+                            tracks
+                                .iter()
+                                .position(|t| t.id == track.id)
+                                .unwrap_or_else(|| {
+                                    (queue.index as usize).min(tracks.len().saturating_sub(1))
+                                });
+                        (tracks, index)
                     }
                     // No window yet: a single-track queue still plays,
                     // and the next publish replaces it.

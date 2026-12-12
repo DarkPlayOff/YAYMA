@@ -51,7 +51,7 @@ pub enum AudioMessage {
     /// Puts a saved queue back after leaving a room: tracks, the index that
     /// was playing, and its position/state.
     RestoreQueue(Vector<Track>, usize, bool, Duration),
-    LoadContext(PlaybackContext, Vector<Track>, usize),
+    LoadContext(PlaybackContext, Vector<Track>, usize, u64),
     QueueTrack(Track),
     PlayTrackNext(Track),
     RemoveFromQueue(usize),

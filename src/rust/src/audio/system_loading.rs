@@ -130,6 +130,7 @@ pub async fn resolve_single_track_offline_or_remote(
                 PlaybackContext::Standalone,
                 tracks,
                 index,
+                generation,
             ))
             .await;
         return;

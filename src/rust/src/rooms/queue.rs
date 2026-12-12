@@ -154,10 +154,11 @@ pub(super) async fn apply_queue_op(ctx: &AppContext, op: &proto::QueueOp) -> boo
     match op {
         proto::QueueOp::Add { item } => {
             match ctx.core.api.fetch_tracks(vec![item.track_id.clone()]).await {
-                Ok(mut tracks) if !tracks.is_empty() => {
-                    let Some(track) = tracks.pop() else {
-                        return false;
-                    };
+                Ok(tracks) if !tracks.is_empty() => {
+                    let track = tracks
+                        .into_iter()
+                        .next()
+                        .expect("non-empty checked in the guard above");
                     ctx.audio
                         .tx
                         .send(AudioMessage::QueueTrack(track))

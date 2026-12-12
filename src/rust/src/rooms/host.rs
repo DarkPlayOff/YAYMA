@@ -10,6 +10,7 @@ pub(super) struct Published {
     artists: String,
     playing: bool,
     position_ms: u64,
+    duration_ms: u32,
     fade_ms: u32,
     repeat_single: bool,
     at: Instant,
@@ -38,6 +39,7 @@ pub(super) fn next_publish(
             artists: String::new(),
             playing: false,
             position_ms: 0,
+            duration_ms: 0,
             fade_ms: 0,
             repeat_single: false,
             at: Instant::now(),
@@ -57,6 +59,7 @@ pub(super) fn next_publish(
     let artists = signals.artists.get().unwrap_or_default();
     let playing = signals.is_playing.get();
     let position_ms = signals.position_ms.get();
+    let duration_ms = signals.duration_ms.get().min(u32::MAX as u64) as u32;
     // The room transitions the way its host does: a listener applies the same
     // overlap, so both sides stay on one timeline.
     let fade_ms = signals.crossfade_ms.get();
@@ -71,13 +74,14 @@ pub(super) fn next_publish(
         } else {
             last.position_ms
         };
-        // Title and artists are compared too: metadata for the same id can
-        // arrive after the first publish, and the room would keep showing the
-        // old row for the whole track otherwise.
+        // Title, artists and duration are compared too: metadata for the
+        // same id can arrive after the first publish, and the room would
+        // keep showing the old row (and projecting past the end) without it.
         let unchanged = last.track_id == track_id
             && last.title == title
             && last.artists == artists
             && last.playing == playing
+            && last.duration_ms == duration_ms
             && last.fade_ms == fade_ms
             && last.repeat_single == repeat_single
             && position_ms.abs_diff(projected) < HOST_POSITION_EPSILON_MS;
@@ -90,7 +94,7 @@ pub(super) fn next_publish(
         track_id: track_id.clone(),
         title: title.clone(),
         artists: artists.clone(),
-        duration_ms: signals.duration_ms.get().min(u32::MAX as u64) as u32,
+        duration_ms,
         playing,
         position_ms,
         fade_ms,
@@ -102,6 +106,7 @@ pub(super) fn next_publish(
         artists,
         playing,
         position_ms,
+        duration_ms,
         fade_ms,
         repeat_single,
         at: Instant::now(),
@@ -130,6 +135,24 @@ mod tests {
         let seek = next_publish(&signals, &mut published).expect("seek publishes");
         assert_eq!(seek.position_ms, 80_000);
         assert_eq!(seek.track_id, "7");
+    }
+
+    #[test]
+    fn a_late_duration_republishes() {
+        let signals = AudioSignals::new();
+        signals.set_current_track(Some(crate::util::track::test_track("7")));
+        signals.set_playing(true);
+        // First publish races ahead of the monitor: duration still unknown.
+        signals.update_progress(10_000, 0);
+
+        let mut published = None;
+        let first = next_publish(&signals, &mut published).expect("first publish");
+        assert_eq!(first.duration_ms, 0);
+
+        signals.update_progress(10_000, 200_000);
+        let second = next_publish(&signals, &mut published).expect("duration publishes");
+        assert_eq!(second.duration_ms, 200_000);
+        assert!(next_publish(&signals, &mut published).is_none());
     }
 
     #[test]
