@@ -3,6 +3,7 @@ use crossbeam_channel::{
     Receiver as CbReceiver, Sender as CbSender, TryRecvError, bounded as cb_bounded, select,
 };
 use rodio::{Decoder, Source};
+use std::io::SeekFrom;
 use std::num::NonZero;
 use std::sync::{
     Arc,
@@ -251,14 +252,44 @@ pub struct StreamingSession {
     pub source: BufferedStreamingSource,
     pub controller: StreamController,
     pub codec: String,
+    pub sample_rate_hz: u32,
+    /// Native-FLAC STREAMINFO bit depth; `None` for lossy codecs and
+    /// FLAC-in-MP4 containers (no cheap header to read).
+    pub bits_per_sample: Option<u32>,
+}
+
+/// Bits-per-sample from a native-FLAC header (magic + 34-byte STREAMINFO
+/// block): sample-rate(20) | channels-1(3) | bps-1(5) | total-samples(36)
+/// bitfield starts at file offset 18.
+fn flac_bits_per_sample(header: &[u8]) -> Option<u32> {
+    if header.len() < 26 || &header[..4] != b"fLaC" || header[4] & 0x7f != 0 {
+        return None;
+    }
+    if u32::from_be_bytes([0, header[5], header[6], header[7]]) != 34 {
+        return None;
+    }
+    let b = &header[18..26];
+    let bps = (((b[2] & 1) << 4) | (b[3] >> 4)) as u32 + 1;
+    (4..=32).contains(&bps).then_some(bps)
 }
 
 pub fn create_streaming_session<R: std::io::Read + std::io::Seek + Send + Sync + 'static>(
-    data_source: R,
+    mut data_source: R,
     total_bytes: u64,
     codec: String,
     progress: Arc<TrackProgress>,
 ) -> Result<StreamingSession> {
+    // Best effort: peek at native-FLAC STREAMINFO for the bit depth, then
+    // rewind. Any failure just leaves the value unknown.
+    let mut bits_per_sample = None;
+    if codec == "flac" {
+        let mut head = [0u8; 42];
+        if data_source.read_exact(&mut head).is_ok() {
+            bits_per_sample = flac_bits_per_sample(&head);
+        }
+        let _ = data_source.seek(SeekFrom::Start(0));
+    }
+
     let decoder = Decoder::builder()
         .with_data(data_source)
         .with_hint(codec.as_str())
@@ -316,6 +347,8 @@ pub fn create_streaming_session<R: std::io::Read + std::io::Seek + Send + Sync +
         source,
         controller,
         codec,
+        sample_rate_hz: sample_rate.get(),
+        bits_per_sample,
     })
 }
 
@@ -466,6 +499,29 @@ mod tests {
     use crate::audio::fx::BlockSource;
     use std::io::Cursor;
     use std::sync::Arc;
+
+    #[test]
+    fn flac_header_yields_bits_per_sample() {
+        // 44.1 kHz (20 bits), 2ch (ch-1=1), 16 bps (bps-1=15=0b01111):
+        // SR=00001010110001000100, ch=001, bps=01111 -> 0A C4 42 F0.
+        let mut header = [0u8; 42];
+        header[..4].copy_from_slice(b"fLaC");
+        header[4] = 0x80;
+        header[5..8].copy_from_slice(&34u32.to_be_bytes()[1..]);
+        header[18..26].copy_from_slice(&[0x0A, 0xC4, 0x42, 0xF0, 0, 0, 0, 0]);
+        assert_eq!(flac_bits_per_sample(&header), Some(16));
+
+        // 24 bps: bps-1 = 23 = 0b10111 -> b2 low bit 1, b3 high nibble 0111.
+        header[20] = 0x43;
+        header[21] = 0x70;
+        assert_eq!(flac_bits_per_sample(&header), Some(24));
+
+        // MP4 container (no fLaC magic) and junk stay unknown.
+        header[..4].copy_from_slice(&[0, 0, 0, 24]);
+        assert_eq!(flac_bits_per_sample(&header), None);
+        assert_eq!(flac_bits_per_sample(&[0u8; 42]), None);
+        assert_eq!(flac_bits_per_sample(&[]), None);
+    }
 
     /// Mono 16-bit WAV: silence for the first `step_seconds`, then a constant
     /// half-scale tone. A decoder position is then visible in the samples.

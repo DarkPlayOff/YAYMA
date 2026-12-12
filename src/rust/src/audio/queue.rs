@@ -1005,7 +1005,9 @@ impl QueueManager {
         // Repeat/shuffle are player-level settings: they survive clearing and
         // re-apply to whatever plays next (clear() also runs on Stop).
         self.signals.set_wave_seeds(Vec::new());
-        self.signals.inner.set_stream_info(None);
+        self.signals
+            .inner
+            .set_stream_info(crate::audio::signals::StreamInfo::default());
 
         self.shuffle.reset();
         self.advance_in_place = false;

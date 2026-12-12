@@ -46,7 +46,7 @@ pub struct AudioSignals {
     /// Written by the settings API (and the startup loader), read by the
     /// controller's monitor trigger and the crossfade path.
     pub crossfade_ms: Signal<u32>,
-    pub codec: Signal<Option<String>>,
+    pub stream_info: Signal<StreamInfo>,
     pub discord_rpc: Signal<bool>,
     pub selected_device: Signal<Option<String>>,
     /// False when the wave shader is disabled in settings — the bridge worker
@@ -67,6 +67,17 @@ pub struct AudioSignals {
 /// Overlap window used when the crossfade toggle is on and a track has no
 /// server fade region of its own. Not user-configurable.
 pub const USER_CROSSFADE_MS: u32 = 6_000;
+
+/// Actual presented stream parameters of the playing session, published
+/// when the session is installed. All fields are what the server/decoder
+/// reported; `None` means unknown (e.g. bit depth of a lossy stream).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StreamInfo {
+    pub codec: Option<String>,
+    pub bitrate_kbps: Option<u32>,
+    pub sample_rate_hz: Option<u32>,
+    pub bits_per_sample: Option<u32>,
+}
 
 impl AudioSignals {
     pub fn new() -> Self {
@@ -97,7 +108,7 @@ impl AudioSignals {
             current_wave_seeds: Signal::new(Vec::new()),
             playback_context: Signal::new(None),
             crossfade_ms: Signal::new(0),
-            codec: Signal::new(None),
+            stream_info: Signal::new(StreamInfo::default()),
             discord_rpc: Signal::new(false),
             selected_device: Signal::new(None),
             vibe_enabled: Signal::new(true),
@@ -197,8 +208,8 @@ impl AudioSignals {
         self.changed.send_replace(());
     }
 
-    pub fn set_stream_info(&self, codec: Option<String>) {
-        self.codec.set(codec);
+    pub fn set_stream_info(&self, info: StreamInfo) {
+        self.stream_info.set(info);
         self.changed.send_replace(());
     }
 }

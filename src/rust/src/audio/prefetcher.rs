@@ -61,8 +61,16 @@ impl UrlPrefetcher {
 
                             match result {
                                 Ok(Ok(urls)) => {
-                                    for (id, url, mirror_urls, codec) in urls {
-                                        cache.insert(id, url, mirror_urls, codec);
+                                    for (id, info) in urls {
+                                        cache.insert(
+                                            id,
+                                            crate::audio::cache::CachedStreamInfo {
+                                                url: info.url,
+                                                mirror_urls: info.mirror_urls,
+                                                codec: info.codec,
+                                                bitrate_kbps: info.bitrate_kbps,
+                                            },
+                                        );
                                     }
                                 }
                                 Ok(Err(e)) => {

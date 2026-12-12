@@ -109,6 +109,7 @@ pub struct TrackStreamInfo {
     pub url: String,
     pub mirror_urls: Vec<String>,
     pub codec: String,
+    pub bitrate_kbps: u32,
 }
 
 impl ApiService {

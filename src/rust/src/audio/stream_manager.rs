@@ -1,5 +1,6 @@
-use crate::audio::cache::UrlCache;
+use crate::audio::cache::{CachedStreamInfo, UrlCache};
 use crate::audio::progress::TrackProgress;
+use crate::audio::signals::StreamInfo;
 use crate::http::ApiService;
 use crate::storage::cache::TrackCache;
 use crate::stream;
@@ -15,10 +16,33 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 pub struct PreparedStream {
     pub session: stream::StreamingSession,
     pub progress: Arc<TrackProgress>,
-    pub codec: String,
+    pub stream_info: StreamInfo,
     /// Starts disarmed; `AudioController` arms it once this session is the one
     /// actually feeding the engine. See `BufferingGate`.
     pub buffering: Arc<stream::BufferingGate>,
+}
+
+impl PreparedStream {
+    fn new(
+        session: stream::StreamingSession,
+        progress: Arc<TrackProgress>,
+        codec: String,
+        bitrate_kbps: Option<u32>,
+        buffering: Arc<stream::BufferingGate>,
+    ) -> Self {
+        let stream_info = StreamInfo {
+            codec: Some(codec),
+            bitrate_kbps,
+            sample_rate_hz: Some(session.sample_rate_hz),
+            bits_per_sample: session.bits_per_sample,
+        };
+        Self {
+            session,
+            progress,
+            stream_info,
+            buffering,
+        }
+    }
 }
 
 // Keep one prepared stream ahead of the current track. This mirrors the desktop client's
@@ -216,24 +240,30 @@ impl StreamManager {
                 ));
             }
 
+            // Offline files carry no API bitrate; average it from size/duration.
+            let bitrate_kbps = track.duration.and_then(|d| {
+                let ms = d.as_millis() as u64;
+                (ms > 0).then(|| (total_bytes * 8 / ms) as u32)
+            });
+
             let session = tokio::task::spawn_blocking(move || {
                 stream::create_streaming_session(file, total_bytes, codec_clone, progress_clone)
             })
             .await
             .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(e.to_string()))??;
-
-            return Ok(PreparedStream {
+            // A local file never waits on the network, so this gate stays silent.
+            return Ok(PreparedStream::new(
                 session,
                 progress,
                 codec,
-                // A local file never waits on the network, so this gate stays silent.
-                buffering: stream::BufferingGate::new(),
-            });
+                bitrate_kbps,
+                stream::BufferingGate::new(),
+            ));
         }
 
         // 2. Fallback to streaming.
         let duration_ms = track.duration.map(|d| d.as_millis() as u64);
-        let (url, mirror_urls, codec) = if let Some(cached) = self.url_cache.get(&track.id) {
+        let resolved = if let Some(cached) = self.url_cache.get(&track.id) {
             cached
         } else {
             let info = self
@@ -243,12 +273,26 @@ impl StreamManager {
                 .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(e.to_string()))?;
             self.url_cache.insert(
                 track.id.clone(),
-                info.url.clone(),
-                info.mirror_urls.clone(),
-                info.codec.clone(),
+                CachedStreamInfo {
+                    url: info.url.clone(),
+                    mirror_urls: info.mirror_urls.clone(),
+                    codec: info.codec.clone(),
+                    bitrate_kbps: info.bitrate_kbps,
+                },
             );
-            (info.url, info.mirror_urls, info.codec)
+            CachedStreamInfo {
+                url: info.url,
+                mirror_urls: info.mirror_urls,
+                codec: info.codec,
+                bitrate_kbps: info.bitrate_kbps,
+            }
         };
+        let CachedStreamInfo {
+            url,
+            mirror_urls,
+            codec,
+            bitrate_kbps,
+        } = resolved;
 
         let client = self.http_client.clone();
         let buffering = stream::BufferingGate::new();
@@ -280,12 +324,13 @@ impl StreamManager {
         .await
         .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(e.to_string()))??;
 
-        Ok(PreparedStream {
+        Ok(PreparedStream::new(
             session,
             progress,
             codec,
+            Some(bitrate_kbps),
             buffering,
-        })
+        ))
     }
 }
 

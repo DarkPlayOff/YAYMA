@@ -383,6 +383,9 @@ pub struct PlaybackState {
     pub current_track: Option<SimpleTrackDto>,
     pub current_wave_seeds: Vec<String>,
     pub codec: Option<String>,
+    pub bitrate_kbps: Option<u32>,
+    pub sample_rate_hz: Option<u32>,
+    pub bits_per_sample: Option<u32>,
     pub playback_context: Option<PlaybackContextDto>,
 }
 

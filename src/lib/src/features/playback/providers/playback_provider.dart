@@ -352,6 +352,9 @@ final FlutterComputed<
     String? coverUrl,
     int durationMs,
     String? codec,
+    int? bitrateKbps,
+    int? sampleRateHz,
+    int? bitsPerSample,
   })
 >
 trackMetadataSignal = computed(() {
@@ -366,6 +369,9 @@ trackMetadataSignal = computed(() {
     coverUrl: state?.currentTrack?.coverUrl,
     durationMs: state?.currentTrack?.durationMs ?? 0,
     codec: state?.codec,
+    bitrateKbps: state?.bitrateKbps,
+    sampleRateHz: state?.sampleRateHz,
+    bitsPerSample: state?.bitsPerSample,
   );
 }, options: const ComputedOptions(name: 'trackMetadataSignal'));
 

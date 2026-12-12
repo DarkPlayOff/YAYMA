@@ -1270,15 +1270,27 @@ class _FullPlayerHeader extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Text(
-              'Сейчас играет',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: onSurfaceVariant,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.4,
-              ),
+            child: SignalBuilder(
+              builder: (context) {
+                final meta = trackMetadataSignal();
+                final parts = <String>[
+                  if (meta.codec != null) meta.codec!.toUpperCase(),
+                  if (meta.bitrateKbps != null) '${meta.bitrateKbps} кбит/с',
+                  if (meta.bitsPerSample != null) '${meta.bitsPerSample} бит',
+                ];
+                return Text(
+                  parts.isEmpty ? 'Сейчас играет' : parts.join(' · '),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: onSurfaceVariant,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.4,
+                  ),
+                );
+              },
             ),
           ),
           SignalBuilder(

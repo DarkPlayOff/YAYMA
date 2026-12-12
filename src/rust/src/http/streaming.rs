@@ -65,6 +65,7 @@ impl ApiService {
             url: info.url,
             mirror_urls,
             codec: info.codec,
+            bitrate_kbps: info.bitrate,
         })
     }
 
@@ -97,7 +98,7 @@ impl ApiService {
     pub async fn fetch_track_urls_batch(
         &self,
         track_ids: Vec<String>,
-    ) -> Result<Vec<(String, String, Vec<String>, String)>> {
+    ) -> Result<Vec<(String, TrackStreamInfo)>> {
         let quality = self.get_quality();
 
         let infos = self
@@ -122,7 +123,15 @@ impl ApiService {
                     .filter(|url| *url != &info.url)
                     .cloned()
                     .collect();
-                (track_id, info.url, mirror_urls, info.codec)
+                (
+                    track_id,
+                    TrackStreamInfo {
+                        url: info.url,
+                        mirror_urls,
+                        codec: info.codec,
+                        bitrate_kbps: info.bitrate,
+                    },
+                )
             })
             .collect())
     }

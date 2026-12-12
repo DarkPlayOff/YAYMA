@@ -17,7 +17,7 @@ use crate::audio::{
     monitor::Monitor,
     playback::PlaybackEngine,
     progress::TrackProgress,
-    signals::AudioSignals,
+    signals::{AudioSignals, StreamInfo},
     stream_manager::{PreparedStream, StreamManager},
 };
 use crate::stream::BufferingGate;
@@ -75,6 +75,7 @@ struct PreheatState {
     track: Track,
     progress: Arc<TrackProgress>,
     buffering: Arc<BufferingGate>,
+    stream_info: StreamInfo,
     handles: HashMap<String, EffectHandle>,
     migrations: Vec<FxMigration>,
     // playback_generation the preheat was armed under; the swap is rejected
@@ -453,7 +454,7 @@ impl AudioController {
             session,
             progress,
             buffering,
-            ..
+            stream_info,
         } = prepared;
 
         let source = build_fx_source(session.source, &next, &self.signals.monitor);
@@ -468,6 +469,7 @@ impl AudioController {
             track: next.clone(),
             progress,
             buffering,
+            stream_info,
             handles: pending_handles,
             migrations,
             generation,
@@ -535,8 +537,10 @@ impl AudioController {
             buffering,
             handles,
             mut migrations,
+            stream_info,
             ..
         } = state;
+        self.signals.set_stream_info(stream_info);
 
         // Publish the preheated source's FX handles and close the lost-update
         // window with the same bounded re-verify the play_track path uses:
@@ -848,7 +852,7 @@ impl AudioController {
                         session,
                         progress: new_progress,
                         buffering,
-                        ..
+                        stream_info,
                     } = prepared;
 
                     let source = build_fx_source(session.source, &track_clone, &monitor);
@@ -879,6 +883,7 @@ impl AudioController {
                     progress_clock.reset();
                     progress_clock.sync_stream_state(&new_progress);
                     *progress_source.lock() = Some(new_progress);
+                    signals.set_stream_info(stream_info);
                     {
                         let mut store = effect_handles_store.write();
                         *store = pending_handles;

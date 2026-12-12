@@ -34,7 +34,10 @@ fn build_playback_state<S: std::hash::BuildHasher>(
         queue_index: signals.queue_index.get() as u32,
         queue_revision: signals.queue_revision.get(),
         current_wave_seeds: signals.current_wave_seeds.get(),
-        codec: signals.codec.get(),
+        codec: signals.stream_info.with(|i| i.codec.clone()),
+        bitrate_kbps: signals.stream_info.with(|i| i.bitrate_kbps),
+        sample_rate_hz: signals.stream_info.with(|i| i.sample_rate_hz),
+        bits_per_sample: signals.stream_info.with(|i| i.bits_per_sample),
         playback_context: signals.playback_context.get(),
         current_track: signals.current_track.with(|t| {
             t.as_ref()

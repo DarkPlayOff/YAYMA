@@ -6,11 +6,18 @@ use std::time::{Duration, Instant};
 
 const STRM_URL_TTL: Duration = Duration::from_secs(45);
 
+/// Resolved stream location + reported quality for one track.
+#[derive(Clone)]
+pub struct CachedStreamInfo {
+    pub url: String,
+    pub mirror_urls: Vec<String>,
+    pub codec: String,
+    pub bitrate_kbps: u32,
+}
+
 #[derive(Clone)]
 struct CachedUrl {
-    url: String,
-    mirror_urls: Vec<String>,
-    codec: String,
+    info: CachedStreamInfo,
     fetched_at: Instant,
 }
 
@@ -26,15 +33,15 @@ impl UrlCache {
         }
     }
 
-    pub fn get(&self, track_id: &str) -> Option<(String, Vec<String>, String)> {
+    pub fn get(&self, track_id: &str) -> Option<CachedStreamInfo> {
         let entry = self.cache.read().get(track_id).cloned()?;
         if entry.fetched_at.elapsed() >= STRM_URL_TTL {
             return None;
         }
-        Some((entry.url, entry.mirror_urls, entry.codec))
+        Some(entry.info)
     }
 
-    pub fn insert(&self, track_id: String, url: String, mirror_urls: Vec<String>, codec: String) {
+    pub fn insert(&self, track_id: String, info: CachedStreamInfo) {
         let mut cache = self.cache.write();
         // Sweep expired entries + cap size so a long session doesn't grow
         // one entry per played track forever.
@@ -50,9 +57,7 @@ impl UrlCache {
         cache.insert(
             track_id,
             CachedUrl {
-                url,
-                mirror_urls,
-                codec,
+                info,
                 fetched_at: Instant::now(),
             },
         );
