@@ -317,6 +317,14 @@ pub async fn play_playlist_track(ctx: &AppContext, _uid: String, kind: u32, trac
         .await;
 }
 
+pub async fn play_artist_track(ctx: &AppContext, artist_id: String, track_id: String) {
+    let _ = ctx
+        .audio
+        .tx
+        .send(AudioMessage::PlayArtistTrack(artist_id, track_id))
+        .await;
+}
+
 pub async fn play_liked_track(ctx: &AppContext, track_id: String) {
     let _ = ctx
         .audio

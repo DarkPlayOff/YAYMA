@@ -692,6 +692,14 @@ class PlaybackController {
     );
   }
 
+  static Future<void> playArtistTrack(String artistId, String trackId) {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction(
+      (ctx) =>
+          rust.playArtistTrack(ctx: ctx, artistId: artistId, trackId: trackId),
+    );
+  }
+
   static Future<void> playPlaylistTrack(String uid, int kind, String trackId) {
     if (_blockedByRoom()) return Future.value();
     return runRustAction(

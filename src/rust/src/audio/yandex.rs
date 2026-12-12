@@ -160,6 +160,50 @@ impl YandexProvider {
         .await
     }
 
+    pub async fn fetch_artist_context(
+        &self,
+        artist_id: String,
+        track_id: Option<String>,
+    ) -> ContextResult {
+        // Pages accumulate until the clicked track is in the queue (Prev
+        // history included); the clicked track comes from the artist page,
+        // so it is guaranteed to be in this listing.
+        const ARTIST_PAGE_SIZE: u32 = 30;
+        // Artist metadata in parallel with the first page: saves one RTT.
+        let (artist_res, mut next_page) = tokio::join!(
+            self.api.fetch_artist(artist_id.clone()),
+            self.api
+                .fetch_artist_tracks_paginated(artist_id.clone(), 0, ARTIST_PAGE_SIZE)
+        );
+        let mut tracks: Vec<Track> = Vec::new();
+        let mut page: u32 = 0;
+        loop {
+            let (page_tracks, pager) = next_page?;
+            let found = track_id
+                .as_ref()
+                .is_some_and(|tid| page_tracks.iter().any(|t| &t.id == tid));
+            let exhausted =
+                page_tracks.is_empty() || tracks.len() + page_tracks.len() >= pager.total as usize;
+            tracks.extend(page_tracks);
+            if found || exhausted {
+                break;
+            }
+            page += 1;
+            next_page = self
+                .api
+                .fetch_artist_tracks_paginated(artist_id.clone(), page, ARTIST_PAGE_SIZE)
+                .await;
+        }
+        let artist = artist_res?;
+        self.build_context(
+            tracks,
+            track_id,
+            || PlaybackContext::Artist(artist),
+            "Artist tracks are empty or could not be loaded",
+        )
+        .await
+    }
+
     pub async fn fetch_wave_context(&self, seeds: Vec<String>) -> ContextResult {
         self.signals.current_wave_seeds.set(seeds.clone());
         let clean_seeds: Vec<String> = seeds.iter().map(|s| clean_wave_seed(s)).collect();

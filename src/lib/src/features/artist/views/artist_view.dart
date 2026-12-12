@@ -349,7 +349,16 @@ class _ArtistViewState extends State<ArtistView> {
                       color: cs.onSurface.withValues(alpha: 0.38),
                     ),
                   ),
-                  onTap: () => PlaybackController.playTrack(track.id),
+                  onTap: () {
+                    final artistId = widget.artistId;
+                    if (artistId != null) {
+                      unawaited(
+                        PlaybackController.playArtistTrack(artistId, track.id),
+                      );
+                    } else {
+                      unawaited(PlaybackController.playTrack(track.id));
+                    }
+                  },
                   onTitleTap: () {
                     if (track.albumId != null) {
                       navigateTo(AppSection.album, track.albumId);

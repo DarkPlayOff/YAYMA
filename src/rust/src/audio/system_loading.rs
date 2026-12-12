@@ -19,6 +19,7 @@ pub enum SingleTrackSource {
     AlbumTrack { album_id: u32 },
     PlaylistTrack { kind: u32 },
     Liked,
+    ArtistTrack { artist_id: String },
 }
 
 /// Single-track queue from locally cached (DB) metadata, no network.
@@ -86,6 +87,10 @@ async fn fetch_remote_for_source(
             .fetch_liked_context(Some(tid.to_string()))
             .await
             .map_err(|e| format!("Failed to load liked track: {e}")),
+        SingleTrackSource::ArtistTrack { artist_id } => yandex
+            .fetch_artist_context(artist_id.clone(), Some(tid.to_string()))
+            .await
+            .map_err(|e| format!("Failed to load artist tracks: {e}")),
     }
 }
 
@@ -112,7 +117,9 @@ pub async fn resolve_single_track_offline_or_remote(
                 Some(s) => build_local_liked_context(&db, s, &tid).await,
                 None => None,
             },
-            SingleTrackSource::AlbumTrack { .. } | SingleTrackSource::PlaylistTrack { .. } => {
+            SingleTrackSource::AlbumTrack { .. }
+            | SingleTrackSource::PlaylistTrack { .. }
+            | SingleTrackSource::ArtistTrack { .. } => {
                 build_single_track_offline(&db, &tid).await
             }
         }

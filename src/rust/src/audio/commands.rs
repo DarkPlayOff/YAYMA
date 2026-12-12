@@ -75,6 +75,7 @@ pub enum AudioMessage {
     PlayAlbumTrack(u32, String),
     PlayPlaylistTrack(u32, String),
     PlayLikedTrack(String),
+    PlayArtistTrack(String, String),
     StartWave(Vec<String>),
     SyncLiked,
     WaveLike(String),

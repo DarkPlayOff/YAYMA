@@ -458,6 +458,10 @@ impl AudioSystem {
                 crate::audio::queue::PlaybackContext::Playlist(playlist),
                 system_loading::SingleTrackSource::Liked,
             ) => playlist.kind == 3,
+            (
+                crate::audio::queue::PlaybackContext::Artist(artist),
+                system_loading::SingleTrackSource::ArtistTrack { artist_id },
+            ) => artist.id.as_deref() == Some(artist_id.as_str()),
             _ => false,
         });
         if !matched {
@@ -915,6 +919,23 @@ impl AudioSystem {
                     return;
                 }
                 self.spawn_single_track_with_offline(system_loading::SingleTrackSource::Liked, tid);
+            }
+            AudioMessage::PlayArtistTrack(artist_id, tid) => {
+                if self
+                    .try_jump_within_context(
+                        &system_loading::SingleTrackSource::ArtistTrack {
+                            artist_id: artist_id.clone(),
+                        },
+                        &tid,
+                    )
+                    .await
+                {
+                    return;
+                }
+                self.spawn_single_track_with_offline(
+                    system_loading::SingleTrackSource::ArtistTrack { artist_id },
+                    tid,
+                );
             }
             AudioMessage::StartWave(seeds) => {
                 tracing::info!(seeds = seeds.len(), "wave_session_started");
