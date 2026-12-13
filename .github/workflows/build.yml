@@ -280,7 +280,6 @@ jobs:
             abi=$(basename "$apk" | sed -E 's/app-(.*)-release\.apk/\1/')
             cp "$apk" "android_artifacts/yayma-android-${abi}-${VERSION}${SIGN_SUFFIX}.apk"
           done
-          cp LICENSE android_artifacts/LICENSE
 
       - name: Upload
         uses: actions/upload-artifact@v4
@@ -288,7 +287,7 @@ jobs:
           # Artifacts are already compressed (apk/zip/dmg/tar.gz); re-gzipping costs minutes.
           compression-level: 0
           name: android_release
-          path: android_artifacts/*
+          path: android_artifacts/yayma-android-*.apk
 
   build-macos:
     runs-on: macos-latest
