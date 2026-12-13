@@ -26,6 +26,14 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
+    packaging {
+        jniLibs {
+            // Compress .so in the APK instead of storing them uncompressed
+            // (the default for minSdk >= 23); extracted at install time.
+            useLegacyPackaging = true
+        }
+    }
+
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "io.github.darkplayoff.yayma"
