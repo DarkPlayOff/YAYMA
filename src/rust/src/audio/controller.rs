@@ -927,7 +927,7 @@ impl AudioController {
                         progress_clock.set_current_position(start_pos);
                     }
 
-                    tracing::info!(
+                    tracing::debug!(
                         track_id = %track_clone.id,
                         title = ?track_clone.title,
                         reload = soft_reload,

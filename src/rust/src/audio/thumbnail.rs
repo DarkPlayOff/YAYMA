@@ -10,7 +10,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
@@ -49,6 +49,12 @@ const COVER_PRESET: &str = "400x400";
 const COVER_SIZE: u32 = 400;
 /// How long a cover that failed to download waits before it is tried again.
 const COVER_RETRY_DELAY: Duration = Duration::from_secs(60);
+/// How long the render thread may go without a loop iteration (a frame, a
+/// decode, a paced wait) before it counts as stalled: dead, panicked, or
+/// stuck inside a native decode. Past this the window thread paints the
+/// current frame itself on DWM's next pull, so the preview cannot freeze
+/// mid-animation on a thread that stopped moving.
+const RENDER_STALL_MS: u64 = 300;
 /// Frames up to this size are painted on the spot when DWM first asks for
 /// them, so the thumbnail is there the moment it appears. Anything larger is
 /// the render thread's to paint: only the live preview asks for that, and it
@@ -71,6 +77,60 @@ static REPINT: AtomicBool = AtomicBool::new(false);
 /// The Flutter window, as a raw value: DWM is invalidated from the render
 /// thread, where `HWND` (not `Send`) cannot travel.
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+
+/// Render-thread heartbeat: milliseconds from `BEAT_EPOCH` of its last loop
+/// iteration. The window thread compares it against the clock to tell a
+/// live render loop from a dead or decode-stuck one (see `RENDER_STALL_MS`).
+static BEAT_EPOCH: OnceLock<Instant> = OnceLock::new();
+static LAST_BEAT_MS: AtomicU64 = AtomicU64::new(0);
+
+fn beat() {
+    let epoch = BEAT_EPOCH.get_or_init(Instant::now);
+    LAST_BEAT_MS.store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
+}
+
+fn render_stalled_at(last_beat_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(last_beat_ms) > RENDER_STALL_MS
+}
+
+fn render_stalled() -> bool {
+    let Some(epoch) = BEAT_EPOCH.get() else {
+        return false;
+    };
+    render_stalled_at(
+        LAST_BEAT_MS.load(Ordering::Relaxed),
+        epoch.elapsed().as_millis() as u64,
+    )
+}
+
+/// Whether a frame must be painted: the scene changed since the last paint,
+/// a bitmap was registered unpainted, or an animation just finished. The
+/// finished edge matters because finishing bumps no revision: without it the
+/// loop, seeing neither change nor animation, sleeps and leaves the last
+/// pre-finish frame (up to a frame interval early) on screen forever.
+fn frame_dirty(
+    revision: u64,
+    painted: u64,
+    repaint: bool,
+    was_animating: bool,
+    animating: bool,
+) -> bool {
+    revision != painted || repaint || (was_animating && !animating)
+}
+
+/// Last size (packed `w << 32 | h`, 0 = never asked) DWM requested for the
+/// thumbnail and for the live preview. The render thread hands DWM a fresh
+/// copy of exactly those sizes after painting (see `push_to_dwm`): DWM does
+/// not reliably re-request after an invalidate — while the flyout is hidden
+/// the invalidation can pass unnoticed, and while it is shown with a still
+/// mouse DWM may not redraw — so a pull-only design can leave DWM showing
+/// its cached copy of an older frame indefinitely.
+static LAST_THUMB_SIZE: AtomicU64 = AtomicU64::new(0);
+static LAST_LIVE_SIZE: AtomicU64 = AtomicU64::new(0);
+
+fn pack_size(width: u32, height: u32) -> u64 {
+    ((width as u64) << 32) | height as u64
+}
 
 /// The carousel, shared by the feeder (tracks, play state), the render thread
 /// (decodes, samples) and the window proc (the first frame of a new size).
@@ -113,6 +173,9 @@ pub fn init(ctx: AppContext, shutdown_rx: watch::Receiver<bool>) {
         // the cross-thread `SendMessageW` must not park a runtime worker.
         let installed = tokio::task::spawn_blocking(|| {
             let Some(hwnd) = get_flutter_hwnd() else {
+                // One shot only: the caller runs after the Flutter window
+                // exists, so this means the class lookup failed for good.
+                tracing::warn!("thumbnail_window_not_found");
                 return false;
             };
             MAIN_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
@@ -164,6 +227,9 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
 /// it for bitmaps and the subclass answers. Returns false when the window
 /// could not be subclassed.
 fn install(target_hwnd: HWND) -> bool {
+    // A re-login re-runs this in the same process; never trust a stale
+    // success from a previous session if this round's hook never fires.
+    SUBCLASSED.store(false, Ordering::SeqCst);
     // `SetWindowsHookExW` runs `hook_proc` on the target thread's message
     // loop, which is where the DWM attributes and the subclass must be set.
     // SAFETY: `target_hwnd` comes from `get_flutter_hwnd` and is a live window.
@@ -299,7 +365,15 @@ unsafe fn iconic_request_size(hwnd: HWND, msg: u32, lparam: LPARAM) -> Option<(u
 /// them holding it at this instant has to cost a frame, not the window. DWM
 /// then keeps what it has and asks again after the next `invalidate`.
 fn handle_iconic_request(hwnd: HWND, msg: u32, tw: u32, th: u32) -> LRESULT {
+    let live = msg != WM_DWMSENDICONICTHUMBNAIL;
+    if live {
+        LAST_LIVE_SIZE.store(pack_size(tw, th), Ordering::Relaxed);
+    } else {
+        LAST_THUMB_SIZE.store(pack_size(tw, th), Ordering::Relaxed);
+    }
+    tracing::debug!(live, tw, th, "thumbnail_request");
     let Some(mut ready) = READY.try_lock() else {
+        tracing::debug!("thumbnail_request_ready_locked");
         return LRESULT(0);
     };
     // Held across the DWM call: the render thread repaints these DIBs in
@@ -307,9 +381,23 @@ fn handle_iconic_request(hwnd: HWND, msg: u32, tw: u32, th: u32) -> LRESULT {
     // bitmap under the same lock keeps its `DeleteObject` behind any call
     // that still names it.
     if let Some(bitmap) = ready
-        .iter()
+        .iter_mut()
         .find(|bitmap| bitmap.width == tw && bitmap.height == th)
     {
+        // Rescue path: a render thread that panicked or is stuck in a
+        // native decode stops painting, and this cached frame would freeze
+        // mid-animation forever. Its heartbeat going stale is the tell, so
+        // while the scene animates, paint the current frame right here —
+        // the same bounded work the first-request path below already does.
+        if render_stalled()
+            && let Some(mut scene) = SCENE.try_lock()
+        {
+            let now = Instant::now();
+            if scene.is_animating(now) {
+                scene.tidy(now);
+                repaint(bitmap, &scene.sample(now));
+            }
+        }
         return show(hwnd, msg, bitmap);
     }
 
@@ -358,18 +446,45 @@ fn show(hwnd: HWND, msg: u32, bitmap: &CachedBitmap) -> LRESULT {
 }
 
 fn set_iconic_bitmap(hwnd: HWND, msg: u32, bitmap: &CachedBitmap) -> LRESULT {
-    // SAFETY: `hwnd` belongs to a thumbnail request DWM just delivered and
-    // `bitmap` is still owned by `READY`, whose lock the caller holds, so
-    // DWM reads pixels nothing else is writing.
+    // SAFETY: `hwnd` is the live Flutter window (from a DWM request or
+    // `MAIN_HWND`), and `bitmap` is owned by `READY`, whose lock every
+    // caller holds across this call, so DWM reads pixels nothing else is
+    // writing. DWM copies the bitmap, so it stays valid after the lock drops.
     unsafe {
         let hbitmap = HBITMAP(bitmap.hbitmap as *mut _);
-        if msg == WM_DWMSENDICONICTHUMBNAIL {
-            let _ = DwmSetIconicThumbnail(hwnd, hbitmap, 0);
+        let result = if msg == WM_DWMSENDICONICTHUMBNAIL {
+            DwmSetIconicThumbnail(hwnd, hbitmap, 0)
         } else {
-            let _ = DwmSetIconicLivePreviewBitmap(hwnd, hbitmap, None, 0);
+            DwmSetIconicLivePreviewBitmap(hwnd, hbitmap, None, 0)
+        };
+        if let Err(e) = result {
+            tracing::warn!(?e, live = msg != WM_DWMSENDICONICTHUMBNAIL, "thumbnail_set_iconic_failed");
         }
     }
     LRESULT(0)
+}
+
+/// Hands DWM a freshly painted bitmap without waiting for it to pull: if
+/// this size is the one DWM last asked for (thumbnail or live preview),
+/// set it proactively so DWM's cached copy moves with the carousel even
+/// between its own redraws. Caller holds `READY`, as `set_iconic_bitmap`
+/// requires.
+fn push_to_dwm(bitmap: &CachedBitmap, width: u32, height: u32) {
+    if !SHOWN.load(Ordering::SeqCst) {
+        return;
+    }
+    let raw = MAIN_HWND.load(Ordering::Relaxed);
+    if raw == 0 {
+        return;
+    }
+    let packed = pack_size(width, height);
+    let hwnd = HWND(raw as *mut _);
+    if LAST_THUMB_SIZE.load(Ordering::Relaxed) == packed {
+        set_iconic_bitmap(hwnd, WM_DWMSENDICONICTHUMBNAIL, bitmap);
+    }
+    if LAST_LIVE_SIZE.load(Ordering::Relaxed) == packed {
+        set_iconic_bitmap(hwnd, WM_DWMSENDICONICLIVEPREVIEWBITMAP, bitmap);
+    }
 }
 
 /// A zeroed top-down 32-bit DIB, the format `DwmSetIconicThumbnail` takes.
@@ -436,8 +551,10 @@ fn render_loop(wake: Receiver<()>) {
     let mut last_frame: Option<Instant> = None;
     // Reused frame buffer, painted outside `READY` (see below).
     let mut scratch: Vec<u8> = Vec::new();
+    let mut was_animating = false;
 
     loop {
+        beat();
         let (revision, animating) = {
             let scene = SCENE.lock();
             (scene.revision(), scene.is_animating(Instant::now()))
@@ -459,7 +576,14 @@ fn render_loop(wake: Receiver<()>) {
         let due = last_frame.map_or(now, |at| at + FRAME_INTERVAL);
         // A bitmap the window registered without painting it still shows its
         // blank first frame.
-        let dirty = revision != painted || REPINT.swap(false, Ordering::SeqCst);
+        let dirty = frame_dirty(
+            revision,
+            painted,
+            REPINT.swap(false, Ordering::SeqCst),
+            was_animating,
+            animating,
+        );
+        was_animating = animating;
         let wait = match (animating, dirty) {
             (true, _) => Some(due),
             (false, true) => Some(now),
@@ -523,8 +647,10 @@ fn render_loop(wake: Receiver<()>) {
                 // bytes, as in `repaint`.
                 let pixels = unsafe { std::slice::from_raw_parts_mut(bitmap.bits, len) };
                 pixels.copy_from_slice(&scratch[..len]);
+                push_to_dwm(bitmap, *width, *height);
             }
         }
+        tracing::debug!(revision, animating, "thumbnail_painted");
         invalidate();
         painted = revision;
         // Pace from the frame's start, not its end: the period stays at the
@@ -541,7 +667,7 @@ fn render_loop(wake: Receiver<()>) {
 /// tens of milliseconds; doing it on the platform thread used to stall DWM's
 /// iconic-bitmap requests (the "loading" glass in the preview).
 fn decode_pending() {
-    Carousel::decode_pending(&SCENE, |key, bytes| {
+    Carousel::decode_pending(&SCENE, Instant::now(), |key, bytes| {
         decode_cover(bytes).or_else(|| {
             tracing::warn!(url = %key, "thumbnail_cover_decode_failed");
             None
@@ -627,25 +753,39 @@ fn ensure_com() {
     }
 }
 
-/// Wakes the render thread for a change outside its own frame clock.
-fn wake_render() {
-    let _ = render_wake().send(());
-}
+/// Sender of the render thread's wake channel, if a thread is (believed)
+/// running. Serializes respawns: `wake_render` holds it across send+spawn.
+static RENDER_TX: LazyLock<Mutex<Option<std::sync::mpsc::Sender<()>>>> =
+    LazyLock::new(|| Mutex::new(None));
 
-fn render_wake() -> &'static std::sync::mpsc::Sender<()> {
-    static SENDER: OnceLock<std::sync::mpsc::Sender<()>> = OnceLock::new();
-    SENDER.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<()>();
-        if let Err(e) = std::thread::Builder::new()
-            .name("thumbnail-render".into())
-            .spawn(move || render_loop(rx))
-        {
-            // Without the thread DWM still gets the first frame of every size
-            // from `handle_iconic_request`; later changes and animations are lost.
-            tracing::warn!(?e, "thumbnail_render_spawn_failed");
+/// Wakes the render thread for a change outside its own frame clock,
+/// starting it on first use — and restarting it when the previous thread
+/// is gone (panicked or exited: its receiver was dropped, so the send
+/// fails). A thread stuck in a native decode still accepts sends; the
+/// window thread's heartbeat rescue covers that case instead.
+fn wake_render() {
+    let mut slot = RENDER_TX.lock();
+    if let Some(tx) = slot.as_ref()
+        && tx.send(()).is_ok()
+    {
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    match std::thread::Builder::new()
+        .name("thumbnail-render".into())
+        .spawn(move || render_loop(rx))
+    {
+        Ok(_) => {
+            let _ = tx.send(());
+            *slot = Some(tx);
         }
-        tx
-    })
+        Err(e) => {
+            // Without the thread DWM still gets first frames and the
+            // heartbeat rescue paints animating ones on its pulls.
+            tracing::warn!(?e, "thumbnail_render_spawn_failed");
+            *slot = None;
+        }
+    }
 }
 
 /// Tells DWM the bitmaps it has are out of date, so it asks again.
@@ -657,8 +797,8 @@ fn invalidate() {
     let hwnd = HWND(raw as *mut _);
     // SAFETY: `raw` was captured from the live Flutter window; the call is
     // documented to accept a stale handle and return an error instead.
-    unsafe {
-        let _ = DwmInvalidateIconicBitmaps(hwnd);
+    if let Err(e) = unsafe { DwmInvalidateIconicBitmaps(hwnd) } {
+        tracing::warn!(?e, "thumbnail_invalidate_failed");
     }
 }
 
@@ -686,6 +826,12 @@ async fn feed(ctx: AppContext, mut shutdown_rx: watch::Receiver<bool>) {
         }
         feed.evaluate(&ctx);
     }
+    // Shutdown (logout): take the last session's covers off the taskbar
+    // preview instead of leaving them for DWM to show until the next login.
+    SCENE.lock().clear();
+    SHOWN.store(false, Ordering::SeqCst);
+    wake_render();
+    invalidate();
 }
 
 /// Resolves at `deadline`, or never without one.
@@ -742,13 +888,18 @@ impl Feed {
             let direction = match current {
                 Some(current) if Some(current) != reported => {
                     let ids: Vec<&str> = queue.iter().map(|track| track.id.as_str()).collect();
-                    change_direction(&ids, repeat == RepeatMode::All, reported, current)
+                    change_direction(&ids, reported, current)
                 }
                 _ => 0,
             };
-            if shown[1].is_some() {
-                SHOWN.store(true, Ordering::SeqCst);
-            }
+            // No current track, no iconic bitmap: DWM falls back to its
+            // default window preview instead of a faded-out transparent one.
+            SHOWN.store(shown[1].is_some(), Ordering::SeqCst);
+            tracing::debug!(
+                track = ?shown[1].as_ref().map(|slot| slot.track_id.as_str()),
+                direction,
+                "thumbnail_tracks"
+            );
             SCENE.lock().set_tracks(
                 shown[0].clone(),
                 shown[1].clone(),
@@ -781,7 +932,7 @@ impl Feed {
                 .get(key)
                 .is_some_and(|failed| failed.elapsed() < COVER_RETRY_DELAY);
             if scene.has_cover(key)
-                || scene.cover_failed(key)
+                || scene.cover_failed(key, Instant::now(), COVER_RETRY_DELAY)
                 || cooling_down
                 || !loading.insert(key.clone())
             {
@@ -801,17 +952,36 @@ impl Feed {
     /// wakeup a failed cover is only retried on the next signal change, which
     /// steady playback (progress ticks do not count) may not produce.
     fn retry_deadline(&self) -> Option<Instant> {
+        // SCENE first, matching `load_covers`' lock order (SCENE -> loading
+        // -> failed), and snapshot its decode failures before taking the
+        // other two. A decode-failed cover becomes retryable at the same
+        // cooldown as a download-failed one, so it needs a wakeup too.
+        let scene_failed: Vec<(String, Instant)> = {
+            let scene = SCENE.lock();
+            self.shown
+                .iter()
+                .flatten()
+                .flatten()
+                .filter_map(|slot| slot.cover.as_ref())
+                .filter_map(|key| scene.failed_at(key).map(|at| (key.clone(), at)))
+                .collect()
+        };
         let loading = self.loading.lock();
         let failed = self.failed.lock();
-        self.shown
+        let from_downloads = self
+            .shown
             .iter()
             .flatten()
             .flatten()
             .filter_map(|slot| slot.cover.as_ref())
             .filter(|key| !loading.contains(*key))
             .filter_map(|key| failed.get(key))
-            .map(|failed_at| *failed_at + COVER_RETRY_DELAY)
-            .min()
+            .map(|failed_at| *failed_at + COVER_RETRY_DELAY);
+        let from_decodes = scene_failed
+            .into_iter()
+            .filter(|(key, _)| !loading.contains(key))
+            .map(|(_, failed_at)| failed_at + COVER_RETRY_DELAY);
+        from_downloads.chain(from_decodes).min()
     }
 
     /// The next instant at which waiting alone changes what is shown: a
@@ -866,19 +1036,18 @@ fn neighbours(
         return (signalled, None, None);
     }
     // The queue actor bumps `queue_index` just before playback publishes the
-    // next track, so only trust it while it names the track that plays.
+    // next track, so the signalled index can name a neighbour of the track
+    // that plays. Anchor on the playing track instead: the occurrence of its
+    // id nearest the signalled index (the actor is at most a step ahead),
+    // which also picks the right copy when one track sits in the queue twice.
     let index = match current {
-        Some(current)
-            if queue
-                .get(signalled)
-                .is_none_or(|t| t.id != current.track_id) =>
-        {
-            queue
-                .iter()
-                .position(|t| t.id == current.track_id)
-                .unwrap_or(signalled)
-        }
-        _ => signalled,
+        Some(current) => queue
+            .iter()
+            .enumerate()
+            .filter(|(_, track)| track.id == current.track_id)
+            .min_by_key(|(position, _)| position.abs_diff(signalled))
+            .map_or(signalled, |(position, _)| position),
+        None => signalled,
     };
     let pick = |forward: bool| {
         preview_neighbor(count, index, repeat, forward)
@@ -980,5 +1149,45 @@ mod tests {
             neighbours(&empty, None, 4, RepeatMode::All),
             (4, None, None)
         );
+    }
+
+    #[test]
+    fn neighbours_anchor_on_the_nearest_copy_of_a_duplicated_track() {
+        // The same track twice in the queue: the second copy plays, the
+        // signalled index already points past it. The neighbours are the
+        // second copy's, not the first one's.
+        let queue: Vector<Track> = ["t0", "t1", "t0", "t2"]
+            .iter()
+            .map(|id| test_track(id))
+            .collect();
+        let at = |i: usize| Slot::from_track(&queue[i]);
+
+        let (index, prev, next) = neighbours(&queue, Some(&at(2)), 3, RepeatMode::None);
+        assert_eq!(index, 2);
+        assert_eq!(prev, Some(at(1)));
+        assert_eq!(next, Some(at(3)));
+    }
+
+    #[test]
+    fn a_finished_animation_still_gets_its_resting_frame() {
+        // Nothing changed, nothing animating any more — but this is the
+        // first frame at rest, so it must be painted once.
+        assert!(frame_dirty(7, 7, false, true, false));
+        // Still animating: pacing decides, not dirtiness.
+        assert!(!frame_dirty(7, 7, false, true, true));
+        // At rest with nothing new: sleep.
+        assert!(!frame_dirty(7, 7, false, false, false));
+        // A state change or a repaint request always paints.
+        assert!(frame_dirty(8, 7, false, false, false));
+        assert!(frame_dirty(7, 7, true, false, false));
+    }
+
+    #[test]
+    fn stall_detection_uses_the_heartbeat_age() {
+        assert!(!render_stalled_at(1_000, 1_000));
+        assert!(!render_stalled_at(1_000, 1_000 + RENDER_STALL_MS));
+        assert!(render_stalled_at(1_000, 1_001 + RENDER_STALL_MS));
+        // A heartbeat from the future (clock clamping) is never a stall.
+        assert!(!render_stalled_at(2_000, 1_000));
     }
 }

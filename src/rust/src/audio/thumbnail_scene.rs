@@ -8,7 +8,7 @@
 //! asks for: a sprite's `x`/`side` are in current-cover sides, a strip
 //! position is in pitches (the distance between two neighbouring covers).
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -90,34 +90,21 @@ pub fn centre_cover(width: u32, height: u32) -> f32 {
     CENTRE_COVER.min(aspect)
 }
 
-/// Direction of a track change, the way `CoverSwipeController` works it out:
-/// -1 backwards, +1 forwards, 0 when the queue cannot tell. Both tracks are
-/// placed in the queue by id, which also covers a replaced queue (the old
-/// track is unknown there) and a shuffle that moved the current one.
-pub fn change_direction(
-    ids: &[impl AsRef<str>],
-    repeat_all: bool,
-    from: Option<&str>,
-    to: &str,
-) -> i32 {
+/// Direction of a track change, the way `CoverSwipeController` works it out
+/// (`coverMoveDirection`): -1 backwards, +1 forwards, 0 when the queue cannot
+/// tell. Both tracks are placed in the queue by id, which also covers a
+/// replaced queue (the old track is unknown there) and a shuffle that moved
+/// the current one. A two-track queue therefore reads as a plain step, like
+/// the in-app UI: with repeat-all a wrap and a step are indistinguishable by
+/// index alone, and matching the UI matters more than guessing either way.
+pub fn change_direction(ids: &[impl AsRef<str>], from: Option<&str>, to: &str) -> i32 {
     let Some(from) = from else {
         return 0;
     };
     let (Some(old), Some(new)) = (position(ids, from), position(ids, to)) else {
         return 0;
     };
-    // A two-track queue can only wrap through repeat-all, and the index delta
-    // calls that wrap a backwards move. Count it as forward, the usual skip.
-    let count = ids.len();
-    if count == 2 && repeat_all {
-        if old == 1 && new == 0 {
-            return 1;
-        }
-        if old == 0 && new == 1 {
-            return -1;
-        }
-    }
-    move_direction(old, new, count)
+    move_direction(old, new, ids.len())
 }
 
 /// `coverMoveDirection`. Wraps at the ends are only inferred for queues longer
@@ -607,10 +594,11 @@ pub struct Carousel {
     pause: Option<Running>,
     images: Vec<CachedCover>,
     pending: Vec<(String, Vec<u8>)>,
-    /// Cover keys whose bytes could not be decoded. Remembered so the feeder
-    /// does not re-download and re-decode them on every signal change; one
-    /// short entry per undecodable cover URL, for the session.
-    failed: HashSet<String>,
+    /// When each undecodable cover last failed to decode. Remembered (the
+    /// caller applies a retry cooldown) so the feeder does not re-download
+    /// and re-decode it on every signal change; entries never expire from
+    /// the map, but stop blocking retries once the cooldown passes.
+    failed: HashMap<String, Instant>,
     /// Bumped by every change a shown frame has to follow.
     revision: u64,
     clock: u64,
@@ -631,7 +619,7 @@ impl Carousel {
             pause: None,
             images: Vec::new(),
             pending: Vec::new(),
-            failed: HashSet::new(),
+            failed: HashMap::new(),
             revision: 0,
             clock: 0,
         }
@@ -887,6 +875,7 @@ impl Carousel {
     /// `failed`, so it is not queued again.
     pub fn decode_pending(
         carousel: &Mutex<Self>,
+        now: Instant,
         mut decode: impl FnMut(&str, &[u8]) -> Option<MipImage>,
     ) {
         let pending = carousel.lock().take_pending_covers();
@@ -900,17 +889,37 @@ impl Carousel {
         }
         let mut carousel = carousel.lock();
         for key in failed {
-            carousel.failed.insert(key);
+            carousel.failed.insert(key, now);
         }
         for (key, image) in decoded {
             carousel.install_cover(&key, image);
         }
     }
 
-    /// Whether this cover's bytes could not be decoded and must not be
-    /// downloaded again.
-    pub fn cover_failed(&self, key: &str) -> bool {
-        self.failed.contains(key)
+    /// Whether this cover's bytes could not be decoded recently enough that
+    /// downloading it again is not worth it yet. A failure older than
+    /// `cooldown` may be retried: the first failure may have been a corrupt
+    /// partial download rather than a permanently bad image.
+    pub fn cover_failed(&self, key: &str, now: Instant, cooldown: Duration) -> bool {
+        self.failed_at(key)
+            .is_some_and(|failed_at| now.saturating_duration_since(failed_at) < cooldown)
+    }
+
+    /// When this cover last failed to decode, if it ever did.
+    pub fn failed_at(&self, key: &str) -> Option<Instant> {
+        self.failed.get(key).copied()
+    }
+
+    /// Drops everything on screen at once (logout): no fade, no leftover
+    /// track from the previous session for the next one to cross-fade from.
+    /// Decoded covers stay cached by key; they are only reachable through a
+    /// slot that names them.
+    pub fn clear(&mut self) {
+        self.revision += 1;
+        self.strip = None;
+        self.leaving.clear();
+        self.playing = false;
+        self.pause = None;
     }
 
     pub fn install_cover(&mut self, key: &str, image: Arc<MipImage>) {
@@ -1066,34 +1075,35 @@ mod tests {
     #[test]
     fn a_change_is_read_from_the_queue() {
         let ids = ["a", "b", "c", "d"];
-        assert_eq!(change_direction(&ids, false, Some("a"), "b"), 1);
-        assert_eq!(change_direction(&ids, false, Some("d"), "c"), -1);
-        assert_eq!(change_direction(&ids, true, Some("b"), "a"), -1);
+        assert_eq!(change_direction(&ids, Some("a"), "b"), 1);
+        assert_eq!(change_direction(&ids, Some("d"), "c"), -1);
+        assert_eq!(change_direction(&ids, Some("b"), "a"), -1);
         // A skip over several tracks is still one forward move.
-        assert_eq!(change_direction(&ids, false, Some("b"), "d"), 1);
+        assert_eq!(change_direction(&ids, Some("b"), "d"), 1);
         // First to last and back read as wrapping around the queue.
-        assert_eq!(change_direction(&ids, false, Some("d"), "a"), 1);
-        assert_eq!(change_direction(&ids, false, Some("a"), "d"), -1);
+        assert_eq!(change_direction(&ids, Some("d"), "a"), 1);
+        assert_eq!(change_direction(&ids, Some("a"), "d"), -1);
     }
 
     #[test]
-    fn a_two_track_queue_wraps_through_repeat_all() {
+    fn a_two_track_queue_reads_as_a_plain_step_like_the_ui() {
+        // `coverMoveDirection` in Dart: the index delta decides, so a
+        // repeat-all wrap in a two-track queue animates like a backward
+        // step on screen. The preview matches the app instead of guessing
+        // the wrap.
         let ids = ["a", "b"];
-        assert_eq!(change_direction(&ids, true, Some("b"), "a"), 1);
-        assert_eq!(change_direction(&ids, true, Some("a"), "b"), -1);
-        // Without repeat the order is the plain one.
-        assert_eq!(change_direction(&ids, false, Some("b"), "a"), -1);
-        assert_eq!(change_direction(&ids, false, Some("a"), "b"), 1);
+        assert_eq!(change_direction(&ids, Some("a"), "b"), 1);
+        assert_eq!(change_direction(&ids, Some("b"), "a"), -1);
     }
 
     #[test]
     fn a_queue_that_cannot_tell_cross_fades() {
         let ids = ["a", "b", "c"];
-        assert_eq!(change_direction(&ids, false, None, "b"), 0);
+        assert_eq!(change_direction(&ids, None, "b"), 0);
         // The old track is not in the queue any more: the queue was replaced.
-        assert_eq!(change_direction(&ids, true, Some("zz"), "b"), 0);
-        assert_eq!(change_direction(&ids, true, Some("b"), "zz"), 0);
-        assert_eq!(change_direction(&ids, true, Some("b"), "b"), 0);
+        assert_eq!(change_direction(&ids, Some("zz"), "b"), 0);
+        assert_eq!(change_direction(&ids, Some("b"), "zz"), 0);
+        assert_eq!(change_direction(&ids, Some("b"), "b"), 0);
     }
 
     #[test]
@@ -1416,7 +1426,7 @@ mod tests {
         let carousel = Mutex::new(Carousel::new());
         carousel.lock().queue_cover("a://cover", vec![1]);
         carousel.lock().queue_cover("b://cover", vec![2]);
-        Carousel::decode_pending(&carousel, |key, bytes| {
+        Carousel::decode_pending(&carousel, Instant::now(), |key, bytes| {
             // A decode takes tens of milliseconds. The window asks for the
             // carousel meanwhile and must not wait for it, and the results
             // have to go back in: the carousel cannot be locked throughout.
@@ -1430,12 +1440,34 @@ mod tests {
         assert!(carousel.lock().has_cover("a://cover"));
         assert!(carousel.lock().has_cover("b://cover"));
 
-        // What cannot be decoded is dropped and remembered, not queued again.
+        // What cannot be decoded is dropped and remembered for a cooldown,
+        // then may be retried (the failure may have been a partial file).
         carousel.lock().queue_cover("c://cover", vec![3]);
-        Carousel::decode_pending(&carousel, |_, _| None);
+        let failed_at = Instant::now();
+        Carousel::decode_pending(&carousel, failed_at, |_, _| None);
         assert!(!carousel.lock().has_cover("c://cover"));
-        assert!(carousel.lock().cover_failed("c://cover"));
+        let cooldown = Duration::from_secs(60);
+        assert!(carousel.lock().cover_failed(
+            "c://cover",
+            failed_at + Duration::from_secs(30),
+            cooldown
+        ));
+        assert!(!carousel.lock().cover_failed(
+            "c://cover",
+            failed_at + Duration::from_secs(61),
+            cooldown
+        ));
+        assert_eq!(carousel.lock().failed_at("c://cover"), Some(failed_at));
         assert!(carousel.lock().take_pending_covers().is_empty());
+    }
+
+    #[test]
+    fn clearing_drops_the_strip_without_a_trace() {
+        let mut fixture = Fixture::new(&["p", "a", "n"]);
+        fixture.rests("p", "a", "n");
+        fixture.scene.clear();
+        assert!(fixture.scene.sample(fixture.at(0)).sprites.is_empty());
+        assert!(!fixture.scene.is_animating(fixture.at(0)));
     }
 
     #[test]

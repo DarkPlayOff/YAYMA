@@ -99,6 +99,8 @@ pub fn init(ctx: AppContext, mut shutdown_rx: watch::Receiver<bool>) {
     tokio::spawn(async move {
         if let Some(hwnd) = thumbnail::get_flutter_hwnd() {
             let _ = MAIN_HWND.set(hwnd.0 as isize);
+        } else {
+            tracing::warn!("taskbar_window_not_found");
         }
 
         let mut changed_rx = ctx.audio.signals.changed_rx.clone();

@@ -9,22 +9,37 @@ pub static LOG_FILE: LazyLock<String> = LazyLock::new(|| env!("CARGO_PKG_NAME").
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+/// Whether debug logging was asked for at startup with `--debug-log`
+/// (e.g. `yayma.exe --debug-log`, or the same argument on a shortcut).
+fn debug_log_flag() -> bool {
+    std::env::args_os().any(|arg| arg == "--debug-log")
+}
+
+/// The built-in filter when neither env knob is set: `warn` for dependencies
+/// and `info` for this crate — debug stays off unless `--debug-log` was
+/// passed at startup, so a normal launch does not write debug volume into
+/// the per-launch log files.
+fn default_directives(debug: bool) -> String {
+    format!(
+        "warn,{}={}",
+        env!("CARGO_CRATE_NAME"),
+        if debug { "debug" } else { "info" }
+    )
+}
+
 /// Resolves the log filter: the app-advertised knob (`YAYMA_LOGLEVEL`) wins,
-/// then the generic `RUST_LOG`, then the release default of `warn,yayma=debug`
-/// (the app logs everything, dependencies stay quiet at warn; the volume is
-/// bounded by the per-launch rotation and the 3-file prune).
+/// then the generic `RUST_LOG`, then `default_directives` (debug only with
+/// the `--debug-log` startup flag).
 fn make_filter() -> tracing_subscriber::filter::EnvFilter {
     if let Ok(directives) = std::env::var(LOG_ENV.as_str())
         && let Ok(filter) = tracing_subscriber::filter::EnvFilter::try_new(directives)
     {
         return filter;
     }
-    tracing_subscriber::filter::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        tracing_subscriber::filter::EnvFilter::new(format!(
-            "warn,{}=debug",
-            env!("CARGO_CRATE_NAME")
-        ))
-    })
+    tracing_subscriber::filter::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| {
+            tracing_subscriber::filter::EnvFilter::new(default_directives(debug_log_flag()))
+        })
 }
 
 /// Logs panics (message, location, thread) before the default hook so a crash
@@ -323,6 +338,17 @@ mod tests {
         }
         std::fs::remove_file(&path).ok();
         assert_eq!(text, "line one\n");
+    }
+
+    #[test]
+    fn debug_logging_is_off_by_default_and_on_behind_the_flag() {
+        let off = default_directives(false);
+        assert!(off.ends_with("=info"), "default must not enable debug: {off}");
+        assert!(!off.contains("debug"), "default must not enable debug: {off}");
+        let on = default_directives(true);
+        assert!(on.ends_with("=debug"), "flag must enable debug: {on}");
+        // Dependencies stay at warn in both modes.
+        assert!(off.starts_with("warn,") && on.starts_with("warn,"));
     }
 
     #[test]

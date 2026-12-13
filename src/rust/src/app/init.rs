@@ -143,6 +143,8 @@ async fn initialize_services(
     #[cfg(target_os = "windows")]
     crate::audio::taskbar::init(context.clone(), shutdown_rx.clone());
     // Owns the taskbar preview's carousel: the cover and its queue neighbours.
+    // Its window subclass also carries the thumbbar buttons above, so if
+    // installing it fails, both features stay dead (warned in thumbnail).
     #[cfg(target_os = "windows")]
     crate::audio::thumbnail::init(context.clone(), shutdown_rx.clone());
 
