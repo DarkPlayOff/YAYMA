@@ -102,6 +102,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-windows-debug-target-
 
+      # windows-latest no longer ships unzip (actions/runner-images#15504);
+      # flutter-action's setup.sh needs it to unpack the SDK.
+      - name: Install unzip for Flutter setup
+        shell: pwsh
+        run: if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) { choco install unzip --no-progress -y }
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
