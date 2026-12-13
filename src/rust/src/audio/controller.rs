@@ -246,6 +246,15 @@ impl AudioController {
                     // Mirror stream-written counters into the stable clock.
                     if let Some(src) = progress_source.lock().as_ref().cloned() {
                         progress_clock.sync_stream_state(&src);
+                        // The decoder's total is the real audio length; the
+                        // catalog duration seeded at track start can differ
+                        // (FckCensor replacement files, matched/substituted
+                        // takes), which skews both the UI bar and the
+                        // ended-early reload detection below.
+                        let total = progress_clock.total_duration();
+                        if total > std::time::Duration::ZERO {
+                            signals.duration_ms.set(total.as_millis() as u64);
+                        }
                     }
 
                     if engine.is_empty() {

@@ -118,6 +118,7 @@ class _HistoryTile extends StatelessWidget {
       trackId: track.id,
       title: track.title,
       version: track.version,
+      isSpoofed: track.isSpoofed,
       artists: track.artists,
       albumId: track.albumId,
       leading: AppCover(coverUrl: track.coverUrl),

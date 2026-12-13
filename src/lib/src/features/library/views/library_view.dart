@@ -519,6 +519,7 @@ class _LikedTracksTabState extends State<_LikedTracksTab> {
                   trackId: track.id,
                   title: track.title,
                   version: track.version,
+                  isSpoofed: track.isSpoofed,
                   artists: track.artists,
                   albumId: track.albumId,
                   leading: AppCover(coverUrl: track.coverUrl),
@@ -748,6 +749,7 @@ class _DislikedTracksTabState extends State<_DislikedTracksTab> {
                 trackId: track.id,
                 title: track.title,
                 version: track.version,
+                isSpoofed: track.isSpoofed,
                 artists: track.artists,
                 albumId: track.albumId,
                 leading: AppCover(coverUrl: track.coverUrl),
@@ -994,9 +996,7 @@ class _CreatePlaylistCard extends StatelessWidget {
               decoration: BoxDecoration(
                 color: cs.onSurface.withValues(alpha: 0.05),
                 borderRadius: BorderRadius.circular(AppRadius.md),
-                border: Border.all(
-                  color: cs.onSurface.withValues(alpha: 0.12),
-                ),
+                border: Border.all(color: cs.onSurface.withValues(alpha: 0.12)),
               ),
               // The button centers its child at intrinsic size; stretch the
               // plate to the whole cover.

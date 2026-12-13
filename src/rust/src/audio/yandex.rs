@@ -2,9 +2,27 @@ use crate::audio::queue::{PlaybackContext, clean_wave_seed};
 use crate::audio::signals::AudioSignals;
 use crate::http::ApiService;
 use im::Vector;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use yandex_music::model::playlist::PlaylistTracks;
 use yandex_music::model::track::Track;
+
+/// Orders fetched tracks by the spoofed volume id lists. `None` when any
+/// id did not come back — the caller then keeps the native album tracks,
+/// mirroring the plugin (and `get_album_details`).
+fn order_by_volumes(volumes: &[Vec<String>], fetched: Vec<Track>) -> Option<Vec<Track>> {
+    let mut by_id: HashMap<String, Track> = HashMap::new();
+    for t in fetched {
+        by_id.insert(crate::spoof::base_id(&t.id), t);
+    }
+    let mut ordered = Vec::new();
+    for volume in volumes {
+        for id in volume {
+            ordered.push(by_id.remove(&crate::spoof::base_id(id))?);
+        }
+    }
+    Some(ordered)
+}
 
 type ContextResult =
     Result<(PlaybackContext, Vector<Track>, usize), Box<dyn std::error::Error + Send + Sync>>;
@@ -151,6 +169,37 @@ impl YandexProvider {
     ) -> ContextResult {
         let album = self.api.fetch_album_with_tracks(album_id).await?;
         let tracks: Vec<_> = album.volumes.iter().flatten().cloned().collect();
+        // FckCensor: spoofed volumes define the queue like they define the
+        // album page (restored deleted tracks). Building from the native
+        // volumes instead made every tap fall back to index 0 — the one
+        // surviving catalog track.
+        let tracks = match crate::spoof::album_volumes(&album_id.to_string()) {
+            Some(volumes) => {
+                let flat: Vec<String> = volumes.iter().flatten().cloned().collect();
+                match self.api.fetch_tracks(flat).await {
+                    Ok(fetched) => match order_by_volumes(&volumes, fetched) {
+                        Some(mut ordered) => {
+                            // Restored tracks often have no cover of their
+                            // own; the player cover comes from the queue
+                            // track, so fill it from the album patch.
+                            if let Some(cover) =
+                                crate::spoof::album_cover_source(&album_id.to_string())
+                            {
+                                for t in &mut ordered {
+                                    if crate::api::models::cover_ref(t, "600x600").is_none() {
+                                        t.og_image = Some(cover.clone());
+                                    }
+                                }
+                            }
+                            ordered
+                        }
+                        None => tracks,
+                    },
+                    Err(_) => tracks,
+                }
+            }
+            None => tracks,
+        };
         self.build_context(
             tracks,
             track_id,
@@ -195,6 +244,38 @@ impl YandexProvider {
                 .await;
         }
         let artist = artist_res?;
+        // FckCensor insertions the catalog no longer lists under this
+        // artist: fetch and weave them in at their recorded positions
+        // (same as the artist page DTO), so clicking one plays it instead
+        // of falling back to index 0.
+        let (insertions, _) = crate::spoof::artist_insertions(&artist_id);
+        if !insertions.is_empty() {
+            let present: HashSet<String> = tracks
+                .iter()
+                .map(|t| crate::spoof::base_id(&t.id))
+                .collect();
+            let mut missing: Vec<String> = Vec::new();
+            for (id, _) in &insertions {
+                let base = crate::spoof::base_id(id);
+                if !present.contains(&base) && !missing.contains(&base) {
+                    missing.push(base);
+                }
+            }
+            if !missing.is_empty()
+                && let Ok(fetched) = self.api.fetch_tracks(missing).await
+            {
+                let mut by_id: HashMap<String, Track> = HashMap::new();
+                for t in fetched {
+                    by_id.insert(crate::spoof::base_id(&t.id), t);
+                }
+                for (id, index) in &insertions {
+                    if let Some(t) = by_id.remove(&crate::spoof::base_id(id)) {
+                        let pos = crate::spoof::insert_pos(*index, tracks.len());
+                        tracks.insert(pos, t);
+                    }
+                }
+            }
+        }
         self.build_context(
             tracks,
             track_id,
@@ -217,5 +298,32 @@ impl YandexProvider {
             "Wave session is empty or could not be started",
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::order_by_volumes;
+    use crate::util::track::test_track;
+
+    #[test]
+    fn orders_fetched_tracks_by_spoofed_volumes() {
+        // Fetched out of order (API order is not the album order): the
+        // queue must follow the spoofed volumes, not the response.
+        let volumes = vec![
+            vec!["3".to_string(), "1".to_string()],
+            vec!["2".to_string()],
+        ];
+        let fetched = vec![test_track("1"), test_track("2"), test_track("3")];
+        let ordered = order_by_volumes(&volumes, fetched).expect("all ids present");
+        let ids: Vec<&str> = ordered.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["3", "1", "2"]);
+    }
+
+    #[test]
+    fn missing_id_falls_back_to_none() {
+        let volumes = vec![vec!["1".to_string(), "9".to_string()]];
+        let fetched = vec![test_track("1")];
+        assert!(order_by_volumes(&volumes, fetched).is_none());
     }
 }

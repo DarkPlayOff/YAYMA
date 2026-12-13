@@ -1417,6 +1417,10 @@ class _FullPlayerTrackInfo extends StatelessWidget {
                           ),
                         ),
                       ),
+                      SpoofBadge(
+                        isSpoofed: meta.isSpoofed,
+                        size: compact ? 16 : 18,
+                      ),
                     ],
                   ),
                 ),

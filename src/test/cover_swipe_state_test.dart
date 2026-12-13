@@ -21,6 +21,7 @@ SimpleTrackDto _track(String id) => SimpleTrackDto(
   coverUrl: '$id.jpg',
   isLiked: false,
   isDisliked: false,
+  isSpoofed: false,
 );
 
 List<SimpleTrackDto> _queue(List<String> ids) => ids.map(_track).toList();

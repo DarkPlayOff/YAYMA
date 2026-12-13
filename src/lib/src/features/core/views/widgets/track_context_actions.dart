@@ -15,6 +15,7 @@ import 'package:yayma/src/features/core/views/widgets/download_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/lyrics_view.dart';
 import 'package:yayma/src/features/core/views/widgets/track_context_sheet.dart';
 import 'package:yayma/src/features/core/views/widgets/track_details_dialog.dart';
+import 'package:yayma/src/features/core/views/widgets/track_spoof_dialog.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
@@ -204,6 +205,11 @@ class TrackContextActions {
           icon: Icons.info_outline_rounded,
         ),
         const TrackSheetAction(
+          value: 'spoof',
+          label: 'Подменить трек',
+          icon: Icons.swap_horiz_rounded,
+        ),
+        const TrackSheetAction(
           value: 'audio_settings',
           label: 'Настройки звука',
           icon: Icons.tune_rounded,
@@ -213,7 +219,7 @@ class TrackContextActions {
             value: 'delete_downloaded',
             label: 'Удалить из загрузок',
             icon: Icons.remove_circle_outline_rounded,
-            color: Color(0xFFE57373),
+            color: dangerColor,
           ),
       ],
     );
@@ -263,6 +269,13 @@ class TrackContextActions {
         await _createPlaylistAndAddTrack(context);
       case 'about':
         TrackDetailsDialog.show(context, trackId);
+      case 'spoof':
+        await TrackSpoofDialog.show(
+          context,
+          trackId: trackId,
+          title: title,
+          artists: artists,
+        );
       case 'audio_settings':
         await showAudioQualitySheet(context);
       case 'copy_link':

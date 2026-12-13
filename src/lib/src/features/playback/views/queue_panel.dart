@@ -551,6 +551,7 @@ List<SimpleTrackDto> _roomTracks(RoomQueueDto? queue) {
         coverUrl: item.coverUrl,
         isLiked: false,
         isDisliked: false,
+        isSpoofed: false,
       ),
   ];
 }

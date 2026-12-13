@@ -47,6 +47,12 @@ final FlutterSignal<bool> crossfadeEnabledSignal = signal(true);
 /// "Меньше ИИ": ask Yandex for fewer AI-generated tracks in recommendations.
 final FlutterSignal<bool> aiContentReductionSignal = signal(false);
 
+/// FckCensor: automatic uncensored substitutions (remote list + manual).
+final FlutterSignal<bool> fckEnabledSignal = signal(true);
+
+/// FckCensor lite mode: only audio replacements apply, no metadata patches.
+final FlutterSignal<bool> fckLiteModeSignal = signal(false);
+
 StreamSubscription<rust.AppEvent>? _eventSub;
 
 /// Deduplicates concurrent [initPlayback] calls (login + auto-login racing).
@@ -356,6 +362,7 @@ final FlutterComputed<
     String? codec,
     int? bitrateKbps,
     int? bitsPerSample,
+    bool isSpoofed,
   })
 >
 trackMetadataSignal = computed(() {
@@ -379,6 +386,7 @@ trackMetadataSignal = computed(() {
     codec: codec,
     bitrateKbps: state?.bitrateKbps,
     bitsPerSample: state?.bitsPerSample,
+    isSpoofed: state?.currentTrack?.isSpoofed ?? false,
   );
 }, options: const ComputedOptions(name: 'trackMetadataSignal'));
 

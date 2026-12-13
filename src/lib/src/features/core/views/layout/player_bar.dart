@@ -76,10 +76,7 @@ class PlayerBar extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Expanded(
-                    flex: 3,
-                    child: _TrackInfo(coverSize: coverSize),
-                  ),
+                  Expanded(flex: 3, child: _TrackInfo(coverSize: coverSize)),
                   Expanded(
                     flex: 4,
                     child: _PlayerControls(accentColor: accentColor),
@@ -238,6 +235,7 @@ class _TrackInfoState extends State<_TrackInfo> {
                           ),
                         ),
                       ),
+                      SpoofBadge(isSpoofed: meta.isSpoofed, size: 17),
                     ],
                   ),
                   ArtistNamesWidget(artists: meta.artists, maxLines: 1),
@@ -367,11 +365,11 @@ class _PlayerControls extends StatelessWidget {
                             : PlaybackController.toggleRepeat,
                       ),
                       IconButton(
-                        tooltip: 'Комната',
                         icon: Icon(
                           Icons.people_alt_rounded,
                           size: 20,
                           color: inRoom ? accentColor : onSurfaceVariant,
+                          semanticLabel: 'Комната',
                         ),
                         onPressed: () => unawaited(showRoomSheet(context)),
                       ),

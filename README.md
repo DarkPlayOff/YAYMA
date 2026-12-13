@@ -23,12 +23,14 @@
 ## Возможности
 
 - **Приватность**: никакой аналитики не нужной для музыки
+- **Без цензуры**: автоматическая подмена зацензуренных треков [FckCensorData](https://github.com/Hazzz895/FckCensorData)
 - **Тексты песен**: несколько источников (LrcLib, LrcMux, BetterLyrics), включая пословную синхронизацию
 - **Интеграция с системой**: управление из панели задач Windows, Discord Rich Presence, глобальные горячие клавиши
 
 ## Благодарности ❤️
 
 - [Vyfor](https://github.com/vyfor) — за исходный TUI-клиент [YaMusic](https://github.com/yamusic/yamusic) и библиотеку [yandex-music-rs](https://github.com/vyfor/yandex-music-rs) для работы с API Яндекса
+- [Hazzz895](https://github.com/Hazzz895) — за аддон [FckCensor](https://github.com/Hazzz895/FckCensor), базу [FckCensorData](https://github.com/Hazzz895/FckCensorData) для обхода цензуры
 - [LrcLib](https://lrclib.net), [LrcMux](https://lrcmux.dev), [BetterLyrics](https://github.com/better-lyrics/better-lyrics) — за базы текстов песен
 - [Metrolist](https://github.com/MetrolistGroup/Metrolist) — за референс полноэкранного режима текстов
 

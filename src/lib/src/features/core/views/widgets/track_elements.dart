@@ -34,6 +34,29 @@ TextSpan trackTitleSpan(
   );
 }
 
+/// FckCensor substitution marker shown right after a track's title when a
+/// replacement (metadata or audio) applies to it.
+class SpoofBadge extends StatelessWidget {
+  final bool isSpoofed;
+  final double size;
+
+  const SpoofBadge({required this.isSpoofed, this.size = 16, super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isSpoofed) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Icon(
+        Icons.swap_horiz_rounded,
+        size: size,
+        color: Theme.of(context).colorScheme.primary,
+        semanticLabel: 'Подменён',
+      ),
+    );
+  }
+}
+
 class ArtistNamesWidget extends StatelessWidget {
   final List<TrackArtistDto> artists;
   final double fontSize;

@@ -662,6 +662,7 @@ class _TrackTile extends StatelessWidget {
       trackId: track.id,
       title: track.title,
       version: track.version,
+      isSpoofed: track.isSpoofed,
       artists: track.artists,
       albumId: track.albumId,
       sheetCoverUrl: track.coverUrl,

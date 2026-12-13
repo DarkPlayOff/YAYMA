@@ -55,6 +55,8 @@ class AppInit {
         vibeStyleSignal.value = VibeStyle.fromName(settings.vibeStyle);
         crossfadeEnabledSignal.value = settings.crossfadeEnabled;
         aiContentReductionSignal.value = settings.aiContentReduction;
+        fckEnabledSignal.value = settings.fckEnabled;
+        fckLiteModeSignal.value = settings.fckLiteMode;
         roomServerSignal.value = settings.roomServer;
       } on Object catch (e) {
         // Defaults are fine, but the failure should be visible in the log.

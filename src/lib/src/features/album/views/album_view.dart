@@ -325,6 +325,7 @@ class _AlbumViewState extends State<AlbumView> {
                           trackId: track.id,
                           title: track.title,
                           version: track.version,
+                          isSpoofed: track.isSpoofed,
                           artists: track.artists,
                           albumId: albumData.id,
                           sheetCoverUrl: albumData.coverUrl,

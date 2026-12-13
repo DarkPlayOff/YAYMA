@@ -28,6 +28,10 @@ class CommonTrackTile extends StatefulWidget {
   final EdgeInsetsGeometry? contentPadding;
   final String? albumId;
 
+  /// True when a FckCensor substitution applies to this track; shows a
+  /// marker right after the title.
+  final bool isSpoofed;
+
   /// Cover for the sheet menu header on Android, when [leading] is
   /// not a cover (e.g. the track number in an album).
   final String? sheetCoverUrl;
@@ -45,6 +49,7 @@ class CommonTrackTile extends StatefulWidget {
     this.onTitleTap,
     this.contentPadding,
     this.albumId,
+    this.isSpoofed = false,
     this.sheetCoverUrl,
   });
 
@@ -209,6 +214,10 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
                                       onTap: widget.onTitleTap,
                                     ),
                                   ),
+                                  SpoofBadge(
+                                    isSpoofed: widget.isSpoofed,
+                                    size: isNarrow ? 14 : 16,
+                                  ),
                                   _TrackTileDownloadBadge(
                                     trackId: widget.trackId,
                                     isNarrow: isNarrow,
@@ -316,10 +325,8 @@ class _TrackMenu extends StatelessWidget {
           items: [
             // Queue actions sit at the top, matching the desktop client. They
             // only make sense when there is a queue to insert into.
-            if (visibleSignal(
-              context,
-              playerStateSignal,
-            )?.currentTrack != null) ...[
+            if (visibleSignal(context, playerStateSignal)?.currentTrack !=
+                null) ...[
               const AppContextMenuItem(
                 value: 'play_next',
                 label: 'Играть следующим',
@@ -382,6 +389,11 @@ class _TrackMenu extends StatelessWidget {
               value: 'about',
               label: 'О треке',
               icon: Icons.info_outline_rounded,
+            ),
+            const AppContextMenuItem(
+              value: 'spoof',
+              label: 'Подменить трек',
+              icon: Icons.swap_horiz_rounded,
             ),
             AppContextMenuItem(
               label: 'Скачать',

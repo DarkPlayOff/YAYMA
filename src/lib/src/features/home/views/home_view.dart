@@ -285,6 +285,12 @@ class _HomeTrackHeaderState extends State<_HomeTrackHeader> {
                       ),
                     ),
                   ),
+                  SpoofBadge(
+                    isSpoofed: meta.isSpoofed,
+                    size: widget.small
+                        ? (widget.isNarrow ? 18 : 28)
+                        : (widget.isNarrow ? 22 : 36),
+                  ),
                 ],
               ),
             ),

@@ -54,6 +54,10 @@ pub struct InitialSettingsDto {
     /// Room server override, e.g. `wss://host/ws`. Empty means "use the
     /// address baked in at build time".
     pub room_server: String,
+    /// FckCensor substitutions (uncensored tracks/albums): master toggle.
+    pub fck_enabled: bool,
+    /// Lite mode: only audio replacements apply, metadata patches don't.
+    pub fck_lite_mode: bool,
 }
 
 impl Default for InitialSettingsDto {
@@ -68,6 +72,8 @@ impl Default for InitialSettingsDto {
             crossfade_enabled: true,
             ai_content_reduction: false,
             room_server: String::new(),
+            fck_enabled: true,
+            fck_lite_mode: false,
         }
     }
 }
@@ -208,6 +214,9 @@ pub struct SimpleTrackDto {
     pub cover_url: Option<String>,
     pub is_liked: bool,
     pub is_disliked: bool,
+    /// True when a FckCensor substitution applies to this track (metadata
+    /// patch, manual spoof, or replacement audio). Drives the UI badge.
+    pub is_spoofed: bool,
 }
 
 /// Playhead neighbourhood: the tracks around the playhead plus the resolved
@@ -250,7 +259,7 @@ impl SimpleTrackDto {
             .map(|a| (a.title.clone(), a.id.as_ref().map(|id| id.to_string())))
             .unwrap_or((None, None));
 
-        Self {
+        let mut dto = Self {
             id: t.id.clone(),
             title: t.title.clone().unwrap_or_default(),
             version: t.version.clone(),
@@ -261,7 +270,10 @@ impl SimpleTrackDto {
             cover_url: any_cover(t).map(|u| format_cover_ref(u, COVER_SIZE_MEDIUM)),
             is_liked: liked_ids.contains(track_id_base),
             is_disliked: disliked_ids.contains(track_id_base),
-        }
+            is_spoofed: false,
+        };
+        crate::spoof::apply_track_dto(&mut dto);
+        dto
     }
 
     pub fn from_yandex_owned<S: std::hash::BuildHasher>(
@@ -278,7 +290,7 @@ impl SimpleTrackDto {
             .map(|a| (a.title.take(), a.id.take().map(|id| id.to_string())))
             .unwrap_or((None, None));
 
-        Self {
+        let mut dto = Self {
             id: t.id,
             title: t.title.take().unwrap_or_default(),
             version: t.version.take(),
@@ -296,7 +308,10 @@ impl SimpleTrackDto {
             cover_url,
             is_liked,
             is_disliked,
-        }
+            is_spoofed: false,
+        };
+        crate::spoof::apply_track_dto(&mut dto);
+        dto
     }
 }
 
@@ -323,7 +338,7 @@ impl TrackDetailsDto {
         // but in this simplified view, we take all artists
         let music_authors = t.artists.iter().filter_map(|a| a.name.clone()).collect();
 
-        Self {
+        let mut dto = Self {
             id: t.id,
             title: t.title.take().unwrap_or_default(),
             artists: t
@@ -337,7 +352,9 @@ impl TrackDetailsDto {
             album: album_title,
             label,
             music_authors,
-        }
+        };
+        crate::spoof::apply_track_details_dto(&mut dto);
+        dto
     }
 }
 
@@ -428,14 +445,16 @@ impl AlbumDetailsDto {
             })
             .collect();
 
-        Self {
+        let mut dto = Self {
             id: album_id,
             title: album_title,
             artists,
             year,
             cover_url,
             tracks,
-        }
+        };
+        crate::spoof::apply_album_details_dto(&mut dto);
+        dto
     }
 }
 
@@ -465,7 +484,7 @@ pub struct SimpleAlbumDto {
 #[flutter_rust_bridge::frb(ignore)]
 impl SimpleAlbumDto {
     pub fn from_yandex(mut album: yandex_music::model::album::Album) -> Self {
-        Self {
+        let mut dto = Self {
             id: album.id.unwrap_or(0).to_string(),
             title: album.title.take().unwrap_or_default(),
             artists: album
@@ -475,7 +494,9 @@ impl SimpleAlbumDto {
                 .collect(),
             cover_url: format_cover(album.og_image.take(), "600x600"),
             year: album.year.map(|y| y as i32),
-        }
+        };
+        crate::spoof::apply_album_dto(&mut dto);
+        dto
     }
 }
 
@@ -492,13 +513,15 @@ pub struct SimpleArtistDto {
 #[flutter_rust_bridge::frb(ignore)]
 impl SimpleArtistDto {
     pub fn from_yandex(mut artist: Artist) -> Self {
-        Self {
+        let mut dto = Self {
             id: artist.id.take().unwrap_or_default(),
             name: artist.name.take().unwrap_or_default(),
             cover_url: format_cover(artist.cover.and_then(|mut c| c.uri.take()), "600x600"),
             likes_count: artist.likes_count,
             monthly_listeners: artist.ratings.map(|r| r.month),
-        }
+        };
+        crate::spoof::apply_artist_dto(&mut dto);
+        dto
     }
 }
 
@@ -587,6 +610,39 @@ pub struct LyricsProviderSettingDto {
     pub id: String,
     pub name: String,
     pub enabled: bool,
+}
+
+/// One manual FckCensor spoof as edited in the UI. `kind` is
+/// "track"|"album"|"artist". Absent (`None`) fields keep the catalog
+/// values; an empty `artists` list clears them.
+#[flutter_rust_bridge::frb(unignore)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EntitySpoofDto {
+    pub kind: String,
+    pub id: String,
+    pub title: Option<String>,
+    pub artists: Option<Vec<TrackArtistDto>>,
+    pub cover_url: Option<String>,
+    /// Track-only: direct audio URL replacing the catalog stream.
+    pub audio_url: Option<String>,
+    /// Track-only: managed local audio file path (set by Rust when a file
+    /// is picked in the UI, echoed back for display).
+    pub audio_path: Option<String>,
+    /// True when the user stored a manual spoof for this entity.
+    pub has_local: bool,
+    /// True when the remote automatic list has an entry for this entity.
+    pub has_auto: bool,
+    /// True when the user opted this entity out of the remote layer.
+    pub auto_disabled: bool,
+}
+
+/// FckCensor state snapshot for the settings screen.
+#[flutter_rust_bridge::frb(unignore)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SpoofInfoDto {
+    pub remote_tracks: u32,
+    pub remote_albums: u32,
+    pub remote_audios: u32,
 }
 
 #[flutter_rust_bridge::frb(unignore)]

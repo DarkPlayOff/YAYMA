@@ -77,6 +77,16 @@ pub async fn load_persisted_settings(ctx: &AppContext) {
     let ai_reduction = parse_setting::<bool>(&settings, "ai_content_reduction").unwrap_or(false);
     ctx.core.api.set_ai_reduction(ai_reduction);
 
+    // FckCensor: cached remote list + manual spoofs go live immediately;
+    // a fresh list is fetched in the background when the feature is on.
+    crate::spoof::init_from_settings(&settings);
+    if crate::spoof::is_enabled() {
+        let refresh_ctx = ctx.clone();
+        tokio::spawn(async move {
+            let _ = crate::spoof::refresh_remote_list(&refresh_ctx).await;
+        });
+    }
+
     // Linux always plays through the sound server's default device (routing
     // belongs to the server), so a stored per-app device name is meaningless
     // there and must not force an engine recreate on startup.

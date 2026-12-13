@@ -12,6 +12,7 @@ SimpleTrackDto _track(int index) => SimpleTrackDto(
   coverUrl: 'cover.jpg',
   isLiked: false,
   isDisliked: false,
+  isSpoofed: false,
 );
 
 void main() {

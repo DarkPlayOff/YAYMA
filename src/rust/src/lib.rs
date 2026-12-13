@@ -20,6 +20,7 @@ mod frb_generated;
 pub mod http;
 pub mod lyrics;
 pub mod rooms;
+pub mod spoof;
 pub mod stream;
 pub mod util;
 

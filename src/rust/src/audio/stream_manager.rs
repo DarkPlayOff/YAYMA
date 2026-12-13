@@ -223,8 +223,15 @@ impl StreamManager {
 
         let progress_clone = progress.clone();
 
-        // 1. Check if track is fully downloaded in offline cache
-        if let Some((path, codec)) = self.track_cache.get_track_file(&track.id) {
+        // 1. Check if track is fully downloaded in offline cache. A manual
+        // FckCensor audio file spoof takes precedence over the cached copy.
+        let offline_file = crate::spoof::local_audio_path(&track.id)
+            .map(|p| {
+                let codec = crate::spoof::codec_for_path(&p);
+                (p, codec)
+            })
+            .or_else(|| self.track_cache.get_track_file(&track.id));
+        if let Some((path, codec)) = offline_file {
             let codec_clone = codec.clone();
 
             // Blocking FS stays off the async executor.
@@ -272,11 +279,26 @@ impl StreamManager {
         let resolved = if let Some(cached) = self.url_cache.get(&track.id) {
             cached
         } else {
-            let info = self
-                .api
-                .fetch_track_stream_info(track.id.clone())
-                .await
-                .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(e.to_string()))?;
+            let info = match self.api.fetch_track_stream_info(track.id.clone()).await {
+                Ok(info) => info,
+                Err(err) => {
+                    // Some catalog entries refuse file-info (403) while
+                    // their substituted/matched take serves fine — retry
+                    // once with that id before giving up.
+                    let alt_id = track
+                        .substituted
+                        .as_deref()
+                        .or(track.matched_track.as_deref())
+                        .map(|t| t.id.clone());
+                    match alt_id {
+                        Some(alt_id) => self.api.fetch_track_stream_info(alt_id).await,
+                        None => Err(err),
+                    }
+                    .map_err(|e| {
+                        Box::<dyn std::error::Error + Send + Sync>::from(e.to_string())
+                    })?
+                }
+            };
             self.url_cache.insert(
                 track.id.clone(),
                 CachedStreamInfo {

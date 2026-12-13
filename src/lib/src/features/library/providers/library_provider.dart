@@ -376,6 +376,7 @@ bool applyLikeOptimistic({
     coverUrl: dto.coverUrl,
     isLiked: true,
     isDisliked: dto.isDisliked,
+    isSpoofed: dto.isSpoofed,
   );
   if (_likedAccumIds.add(baseId)) _likedAccum.insert(0, normalized);
   // With an active search filter the Rust stream re-sends the filtered

@@ -18,6 +18,7 @@ SimpleTrackDto _track(String id) => SimpleTrackDto(
   coverUrl: '$id.jpg',
   isLiked: false,
   isDisliked: false,
+  isSpoofed: false,
 );
 
 const _ids = ['a', 'b', 'c', 'd', 'e'];

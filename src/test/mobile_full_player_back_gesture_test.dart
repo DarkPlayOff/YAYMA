@@ -13,6 +13,7 @@ const _track = SimpleTrackDto(
   coverUrl: 'a.jpg',
   isLiked: false,
   isDisliked: false,
+  isSpoofed: false,
 );
 
 /// Mounts an open full player, the way the mini player's tap leaves it.

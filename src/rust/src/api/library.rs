@@ -670,7 +670,7 @@ fn metadata_to_dto(
     is_liked: bool,
     is_disliked: bool,
 ) -> SimpleTrackDto {
-    SimpleTrackDto {
+    let mut dto = SimpleTrackDto {
         id: m.id,
         title: m.title,
         version: m.version,
@@ -681,7 +681,10 @@ fn metadata_to_dto(
         duration_ms: m.duration_ms as u32,
         is_liked,
         is_disliked,
-    }
+        is_spoofed: false,
+    };
+    crate::spoof::apply_track_dto(&mut dto);
+    dto
 }
 
 /// Shared lowercase-contains matcher (title/artists/album) used by both the

@@ -26,6 +26,7 @@ import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/features/settings/views/lyrics_providers_dialog.dart';
 import 'package:yayma/src/features/settings/views/room_server_dialog.dart';
 import 'package:yayma/src/rust/api/content.dart' as rust;
+import 'package:yayma/src/rust/api/models.dart' show SpoofInfoDto;
 import 'package:yayma/src/rust/api/simple.dart' as simple;
 
 class SettingsView extends StatefulWidget {
@@ -45,6 +46,7 @@ class _SettingsViewState extends State<SettingsView> {
   late final FutureSignal<bool> _autoHideNavbarSignal;
   late final FutureSignal<bool> _closeToTraySignal;
   late final FutureSignal<bool> _updateCheckSignal;
+  late final FutureSignal<SpoofInfoDto> _fckInfoSignal;
   final _scrollController = SmoothScrollController(debugLabel: 'settings');
 
   @override
@@ -94,6 +96,9 @@ class _SettingsViewState extends State<SettingsView> {
       final ctx = appContextSignal.value;
       if (ctx == null) return true;
       return await simple.isUpdateCheckEnabled(ctx: ctx);
+    });
+    _fckInfoSignal = futureSignal(() async {
+      return await simple.getSpoofInfo();
     });
   }
 
@@ -246,6 +251,8 @@ class _SettingsViewState extends State<SettingsView> {
                   ..._buildDownloadsAndEffects(isNarrow),
                   const SizedBox(height: 32),
                   ..._buildPlayback(),
+                  const SizedBox(height: 32),
+                  ..._buildFckCensor(),
                   const SizedBox(height: 32),
                   ..._buildRoom(context),
                   if (context.isDesktop) ...[
@@ -405,7 +412,7 @@ class _SettingsViewState extends State<SettingsView> {
                 ? 'Не задан'
                 : (override.isNotEmpty
                       ? '$server (свой)'
-                      : '$server (по умолчанию)'),
+                      : 'Сервер по умолчанию'),
             icon: Icons.dns_rounded,
             onTap: () => RoomServerDialog.show(context),
           );
@@ -456,6 +463,90 @@ class _SettingsViewState extends State<SettingsView> {
     await runRustAction(
       (ctx) => simple.setCrossfade(ctx: ctx, enabled: enabled),
     );
+  }
+
+  List<Widget> _buildFckCensor() {
+    return [
+      const _SectionTitle(title: 'FckCensor'),
+      const SizedBox(height: 20),
+      SignalBuilder(
+        builder: (context) {
+          final enabled = fckEnabledSignal.value;
+          return _SettingItem(
+            title: 'Подмены без цензуры',
+            subtitle:
+                'Автоматическая подмена треков, альбомов и аудио по списку FckCensorData',
+            icon: Icons.swap_horiz_rounded,
+            onTap: () => unawaited(_saveFckEnabled(!enabled)),
+            trailing: Switch(
+              value: enabled,
+              onChanged: (value) => unawaited(_saveFckEnabled(value)),
+            ),
+          );
+        },
+      ),
+      SignalBuilder(
+        builder: (context) {
+          final enabled = fckLiteModeSignal.value;
+          return _SettingItem(
+            title: 'Упрощённый режим',
+            subtitle: 'Подменивать только аудио, без названий и обложек',
+            icon: Icons.headphones_rounded,
+            onTap: () => unawaited(_saveFckLiteMode(!enabled)),
+            trailing: Switch(
+              value: enabled,
+              onChanged: (value) => unawaited(_saveFckLiteMode(value)),
+            ),
+          );
+        },
+      ),
+      SignalBuilder(
+        builder: (context) {
+          final info = _fckInfoSignal.value;
+          return _SettingItem(
+            title: 'Обновить список автоматических подмен',
+            subtitle: info.map(
+              data: (d) =>
+                  'Треков: ${d.remoteTracks} · альбомов: ${d.remoteAlbums} · аудио: ${d.remoteAudios}',
+              error: (e, s) => 'Не удалось загрузить информацию',
+              loading: () => 'Загрузка…',
+            ),
+            icon: Icons.refresh_rounded,
+            onTap: () => unawaited(_refreshFckList()),
+          );
+        },
+      ),
+    ];
+  }
+
+  Future<void> _saveFckEnabled(bool enabled) async {
+    fckEnabledSignal.value = enabled;
+    final ok = await runRustAction(
+      (ctx) => simple.setFckEnabled(ctx: ctx, enabled: enabled),
+    );
+    if (!ok) fckEnabledSignal.value = !enabled;
+    unawaited(_fckInfoSignal.refresh());
+  }
+
+  Future<void> _saveFckLiteMode(bool enabled) async {
+    fckLiteModeSignal.value = enabled;
+    final ok = await runRustAction(
+      (ctx) => simple.setFckLiteMode(ctx: ctx, enabled: enabled),
+    );
+    if (!ok) fckLiteModeSignal.value = !enabled;
+  }
+
+  Future<void> _refreshFckList() async {
+    final ok = await runRustAction(
+      (ctx) => simple.refreshFckRemoteList(ctx: ctx),
+    );
+    unawaited(_fckInfoSignal.refresh());
+    if (!mounted) return;
+    if (ok) {
+      showAppSuccess('Список автоматических подмен обновлён');
+    } else {
+      showAppError('Не удалось обновить список подмен');
+    }
   }
 
   Future<void> _saveAiContentReduction(bool enabled) async {

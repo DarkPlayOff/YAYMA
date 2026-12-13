@@ -16,6 +16,7 @@ SimpleTrackDto _track() => const SimpleTrackDto(
   coverUrl: 'a.jpg',
   isLiked: false,
   isDisliked: false,
+  isSpoofed: false,
 );
 
 void _publishTrack() {

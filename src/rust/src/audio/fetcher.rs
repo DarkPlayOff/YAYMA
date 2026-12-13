@@ -337,9 +337,18 @@ impl FetchState {
                         .await;
                 match result {
                     Ok(Ok(tracks)) => {
+                        // FckCensor: a track with replacement audio stays in
+                        // the queue even when the catalog marks it
+                        // unavailable (deleted/censored originals restored
+                        // by spoofed album volumes). Metadata-only spoofs do
+                        // not count: the catalog would refuse the stream and
+                        // playback would stop instead of skipping.
                         let valid: Vec<Track> = tracks
                             .into_iter()
-                            .filter(|t| t.available.unwrap_or(false))
+                            .filter(|t| {
+                                t.available.unwrap_or(false)
+                                    || crate::spoof::has_audio_replacement(&t.id)
+                            })
                             .collect();
                         // Send first, notify second: the actor may read the
                         // channel the instant it is woken.

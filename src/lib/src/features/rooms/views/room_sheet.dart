@@ -240,8 +240,11 @@ class _RoomInfo extends StatelessWidget {
                 Text('Комната', style: theme.textTheme.titleLarge),
                 const Spacer(),
                 IconButton(
-                  tooltip: 'Скопировать код',
-                  icon: const Icon(Icons.copy_rounded, size: 20),
+                  icon: const Icon(
+                    Icons.copy_rounded,
+                    size: 20,
+                    semanticLabel: 'Скопировать код',
+                  ),
                   onPressed: () => unawaited(_copyCode(context)),
                 ),
               ],

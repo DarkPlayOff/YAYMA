@@ -336,6 +336,7 @@ class _ArtistViewState extends State<ArtistView> {
                   trackId: track.id,
                   title: track.title,
                   version: track.version,
+                  isSpoofed: track.isSpoofed,
                   artists: track.artists,
                   albumId: track.albumId,
                   leading: AppCover(

@@ -14,6 +14,7 @@ const _track = SimpleTrackDto(
   coverUrl: 'a.jpg',
   isLiked: false,
   isDisliked: false,
+  isSpoofed: false,
 );
 
 Future<void> _mount(WidgetTester tester, Size size) async {

@@ -1,7 +1,8 @@
 use crate::api::models::{
     AlbumDetailsDto, AppError, ArtistDetailsDto, LyricsProviderSettingDto, LyricsResultDto,
     PlaylistDetailsDto, SearchResultsDto, SimpleAlbumDto, SimpleArtistDto, SimplePlaylistDto,
-    SimpleTrackDto, StationCategoryDto, StationItemDto, TrackDetailsDto, format_cover,
+    SimpleTrackDto, StationCategoryDto, StationItemDto, TrackArtistDto, TrackDetailsDto,
+    format_cover,
 };
 use crate::app::AppContext;
 use crate::lyrics::{
@@ -163,6 +164,129 @@ fn sanitize_path_component(value: &str, fallback: &str) -> String {
     }
 }
 
+/// Minimal DTO for a download whose catalog row is gone but whose local
+/// FckCensor spoof file exists: naming/tagging below only needs
+/// title/artists/duration/cover, all taken from the manual spoof itself.
+fn local_fallback_dto(
+    track_id: &str,
+    liked: &foldhash::HashSet<String>,
+    disliked: &foldhash::HashSet<String>,
+) -> SimpleTrackDto {
+    let local = crate::spoof::local_spoof("track", track_id).unwrap_or_default();
+    let base = crate::spoof::base_id(track_id);
+    SimpleTrackDto {
+        id: track_id.to_string(),
+        title: local.title.clone().unwrap_or_else(|| track_id.to_string()),
+        version: None,
+        artists: local
+            .artists
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| TrackArtistDto {
+                id: a.id,
+                name: a.name,
+            })
+            .collect(),
+        album: None,
+        album_id: None,
+        duration_ms: local.duration_ms.unwrap_or(0) as u32,
+        cover_url: crate::spoof::patched_cover(track_id, "orig"),
+        is_liked: liked.contains(&base),
+        is_disliked: disliked.contains(&base),
+        is_spoofed: true,
+    }
+}
+
+/// Extension for a destination file downloaded from a local spoof: the
+/// file's own extension when it is a known audio one, otherwise mapped
+/// from its codec guess.
+fn local_download_ext(path: &std::path::Path) -> String {
+    let raw_ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match raw_ext.as_str() {
+        "flac" | "mp3" | "m4a" | "ogg" | "wav" => raw_ext,
+        _ => match crate::spoof::codec_for_path(path).as_str() {
+            "flac" => "flac".to_string(),
+            "aac" => "m4a".to_string(),
+            "ogg" => "ogg".to_string(),
+            _ => "mp3".to_string(),
+        },
+    }
+}
+
+/// Writes a track into the offline cache: deduplicates parallel downloads
+/// of the same track and never exposes a partially written file (write to
+/// `.part`, then atomically rename). A local spoof file is copied;
+/// catalog audio is streamed. Returns the destination path.
+async fn write_download_cache(
+    ctx: &AppContext,
+    track_id: &str,
+    dest_path: &std::path::Path,
+    local_path: Option<&std::path::Path>,
+    url: Option<&str>,
+    cover_url: Option<String>,
+) -> Result<String, AppError> {
+    let api = &ctx.core.api;
+    let guard = {
+        let mut locks = track_download_locks().lock().await;
+        locks
+            .entry(track_id.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    };
+    let _permit = guard.lock().await;
+
+    // Another task may have finished while we waited for the lock.
+    if dest_path.exists()
+        && let Ok(meta) = tokio::fs::metadata(dest_path).await
+        && meta.len() > 0
+    {
+        return Ok(dest_path.to_string_lossy().into_owned());
+    }
+
+    let part_path = dest_path.with_extension(format!(
+        "{}.part",
+        dest_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("bin")
+    ));
+    match local_path {
+        Some(p) => {
+            tokio::fs::copy(p, &part_path)
+                .await
+                .map_err(|e| AppError::Unknown(e.to_string()))?;
+        }
+        None => {
+            let url =
+                url.ok_or_else(|| AppError::Unknown("missing catalog download url".to_string()))?;
+            let response = crate::http::send_with_retry(|| api.http_client.get(url)).await?;
+            stream_response_to_file(response, &part_path).await?;
+        }
+    }
+    tokio::fs::rename(&part_path, dest_path)
+        .await
+        .map_err(|e| AppError::Unknown(e.to_string()))?;
+
+    if let Some(mut cover_url) = cover_url {
+        if cover_url.starts_with("//") {
+            cover_url.insert_str(0, "https:");
+        }
+        if let Ok(http_path) = ctx.core.http_cache.get_file(&cover_url).await {
+            let _ = ctx
+                .core
+                .track_cache
+                .save_cover(&cover_url, &http_path)
+                .await;
+        }
+    }
+    Ok(dest_path.to_string_lossy().into_owned())
+}
+
 async fn download_track_to_destination(
     ctx: &AppContext,
     track_id: String,
@@ -171,27 +295,53 @@ async fn download_track_to_destination(
     let api = &ctx.core.api;
     let (liked, disliked) = get_liked_snapshot(ctx).await;
 
-    let track = api
-        .fetch_tracks(vec![track_id.clone()])
-        .await?
-        .into_iter()
-        .next()
-        .ok_or_else(|| AppError::NotFound(format!("Track {}", track_id)))?;
+    // Manual FckCensor audio spoof: the picked local file *is* the audio,
+    // so a catalog failure must not block the download, and the file's own
+    // extension (not the catalog codec) names the destination.
+    let local_path = crate::spoof::local_audio_path(&track_id);
+
+    let fetched = api.fetch_tracks(vec![track_id.clone()]).await;
+    let track = match fetched {
+        Ok(tracks) => tracks.into_iter().next(),
+        Err(e) if local_path.is_none() => return Err(e.into()),
+        Err(_) => None,
+    };
 
     // Downloaded files are kept forever, so embed the highest-quality cover
-    // available rather than whatever fixed preset display DTOs use.
-    let orig_cover_url = crate::api::models::cover_ref(&track, "orig");
-    let mut dto = SimpleTrackDto::from_yandex_owned(track, &liked, &disliked);
-    dto.cover_url = orig_cover_url;
+    // available rather than whatever fixed preset display DTOs use. A
+    // spoofed cover wins over the censored original at the same quality;
+    // the DTO's album-inherited spoofed cover is the last fallback.
+    let dto = match track {
+        Some(track) => {
+            let orig_cover_url = crate::api::models::cover_ref(&track, "orig");
+            let patched_cover = crate::spoof::patched_cover(&track_id, "orig");
+            let mut dto = SimpleTrackDto::from_yandex_owned(track, &liked, &disliked);
+            let inherited_cover = dto.cover_url.take();
+            dto.cover_url = patched_cover.or(orig_cover_url).or(inherited_cover);
+            dto
+        }
+        None => {
+            if local_path.is_none() {
+                return Err(AppError::NotFound(format!("Track {}", track_id)));
+            }
+            local_fallback_dto(&track_id, &liked, &disliked)
+        }
+    };
 
-    let (url, codec) = api.fetch_track_url_for_download(track_id.clone()).await?;
-
-    let ext = if codec.contains("flac") {
-        "flac"
-    } else if codec.contains("aac") {
-        "m4a"
-    } else {
-        "mp3"
+    let (url, ext): (Option<String>, String) = match &local_path {
+        Some(p) => (None, local_download_ext(p)),
+        None => {
+            let (url, codec) = api.fetch_track_url_for_download(track_id.clone()).await?;
+            let ext = if codec.contains("flac") {
+                "flac"
+            } else if codec.contains("aac") {
+                "m4a"
+            } else {
+                "mp3"
+            }
+            .to_string();
+            (Some(url), ext)
+        }
     };
 
     let to_cache = matches!(&destination, DownloadDestination::Cache);
@@ -218,52 +368,30 @@ async fn download_track_to_destination(
         }
     };
 
-    let bytes = if to_cache {
-        // Deduplicate parallel downloads of the same track and never expose
-        // a partially written file: stream to `.part`, then atomically rename.
-        let guard = {
-            let mut locks = track_download_locks().lock().await;
-            locks
-                .entry(track_id.clone())
-                .or_insert_with(|| Arc::new(Mutex::new(())))
-                .clone()
-        };
-        let _permit = guard.lock().await;
+    if to_cache {
+        return write_download_cache(
+            ctx,
+            &track_id,
+            &dest_path,
+            local_path.as_deref(),
+            url.as_deref(),
+            dto.cover_url.clone(),
+        )
+        .await;
+    }
 
-        // Another task may have finished while we waited for the lock.
-        if dest_path.exists()
-            && let Ok(meta) = tokio::fs::metadata(&dest_path).await
-            && meta.len() > 0
-        {
-            return Ok(dest_path.to_string_lossy().into_owned());
-        }
-
-        let part_path = dest_path.with_extension(format!(
-            "{}.part",
-            dest_path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("bin")
-        ));
-        let response = crate::http::send_with_retry(|| api.http_client.get(&url)).await?;
-        stream_response_to_file(response, &part_path).await?;
-        tokio::fs::rename(&part_path, &dest_path)
+    let bytes = if let Some(p) = &local_path {
+        // Manual FckCensor audio spoof: the picked local file *is* the audio.
+        tokio::fs::read(p)
             .await
-            .map_err(|e| AppError::Unknown(e.to_string()))?;
-
-        if let Some(mut url) = dto.cover_url {
-            if url.starts_with("//") {
-                url.insert_str(0, "https:");
-            }
-            if let Ok(http_path) = ctx.core.http_cache.get_file(&url).await {
-                let _ = ctx.core.track_cache.save_cover(&url, &http_path).await;
-            }
-        }
-        return Ok(dest_path.to_string_lossy().into_owned());
+            .map_err(|e| AppError::Unknown(e.to_string()))?
     } else {
         // File downloads: still stream to tmp to avoid RAM spikes.
         let tmp_path = dest_path.with_extension("download_tmp");
-        let response = crate::http::send_with_retry(|| api.http_client.get(&url)).await?;
+        let url = url
+            .as_deref()
+            .ok_or_else(|| AppError::Unknown("missing catalog download url".to_string()))?;
+        let response = crate::http::send_with_retry(|| api.http_client.get(url)).await?;
         stream_response_to_file(response, &tmp_path).await?;
         let bytes = tokio::fs::read(&tmp_path)
             .await
@@ -271,10 +399,6 @@ async fn download_track_to_destination(
         let _ = tokio::fs::remove_file(&tmp_path).await;
         bytes
     };
-
-    if to_cache {
-        return Ok(dest_path.to_string_lossy().into_owned());
-    }
 
     if ext == "flac" && !bytes.starts_with(b"fLaC") {
         let temp_path = dest_path.with_extension("m4a_tmp");
@@ -519,7 +643,57 @@ pub async fn get_album_details(ctx: &AppContext, album_id: u32) -> Option<AlbumD
         // `None` reaches Dart as "not found"; log why it really failed.
         .inspect_err(|e| tracing::warn!(error = ?e, "album_details_fetch_failed"))
         .ok()?;
-    Some(AlbumDetailsDto::from_yandex(album, &liked, &disliked))
+    let mut dto = AlbumDetailsDto::from_yandex(album, &liked, &disliked);
+
+    // FckCensor: spoofed volumes replace the catalog track list — this is
+    // how tracks deleted from the album (but still fetchable by id) return.
+    // Any missing id keeps the native volumes, mirroring the plugin.
+    if let Some(volumes) = crate::spoof::album_volumes(&album_id.to_string()) {
+        let flat_ids: Vec<String> = volumes.iter().flatten().cloned().collect();
+        if !flat_ids.is_empty()
+            && let Ok(fetched) = ctx.core.api.fetch_tracks(flat_ids.clone()).await
+        {
+            let mut by_id: HashMap<String, SimpleTrackDto> = HashMap::new();
+            for t in fetched {
+                let mut d = SimpleTrackDto::from_yandex_owned(t, &liked, &disliked);
+                if d.album_id.is_none() {
+                    d.album_id = Some(album_id.to_string());
+                }
+                // Restored tracks often carry no cover of their own; the
+                // album patch cover is the one the album page shows.
+                if d.cover_url.is_none() {
+                    d.cover_url = crate::spoof::album_cover_url(&album_id.to_string(), "600x600");
+                }
+                by_id.insert(crate::spoof::base_id(&d.id), d);
+            }
+            let mut tracks: Vec<SimpleTrackDto> = Vec::with_capacity(flat_ids.len());
+            let mut complete = true;
+            for volume in &volumes {
+                for id in volume {
+                    match by_id.get(&crate::spoof::base_id(id)) {
+                        Some(d) => tracks.push(d.clone()),
+                        None => {
+                            complete = false;
+                            break;
+                        }
+                    }
+                }
+                if !complete {
+                    break;
+                }
+            }
+            if complete {
+                if let Some(artists) = crate::spoof::album_volume_artists(&album_id.to_string()) {
+                    for t in &mut tracks {
+                        t.artists = artists.clone();
+                    }
+                }
+                dto.tracks = tracks;
+            }
+        }
+    }
+
+    Some(dto)
 }
 
 pub async fn get_artist_details(
@@ -567,8 +741,8 @@ pub async fn get_artist_details(
         Vec::new()
     };
 
-    Some(ArtistDetailsDto {
-        id: artist_id,
+    let mut dto = ArtistDetailsDto {
+        id: artist_id.clone(),
         name: artist.name.take().unwrap_or_default(),
         cover_url: format_cover(artist.cover.and_then(|mut c| c.uri.take()), "600x600"),
         tracks: mapped_tracks,
@@ -576,7 +750,92 @@ pub async fn get_artist_details(
         albums,
         likes_count: artist.likes_count,
         monthly_listeners: artist.ratings.map(|r| r.month),
-    })
+    };
+    crate::spoof::apply_artist_details_dto(&mut dto);
+
+    // FckCensor insertions: releases the catalog no longer lists under this
+    // artist (re-uploads, removed albums) woven into the first page at
+    // their recorded positions.
+    if page == 0 {
+        let (ins_tracks, ins_albums) = crate::spoof::artist_insertions(&artist_id);
+        if !ins_tracks.is_empty() {
+            let present: std::collections::HashSet<String> = dto
+                .tracks
+                .iter()
+                .map(|t| crate::spoof::base_id(&t.id))
+                .collect();
+            let missing: Vec<String> = ins_tracks
+                .iter()
+                .map(|(id, _)| id.clone())
+                .filter(|id| !present.contains(&crate::spoof::base_id(id)))
+                .collect();
+            if !missing.is_empty()
+                && let Ok(fetched) = ctx.core.api.fetch_tracks(missing).await
+            {
+                let mut by_id: HashMap<String, SimpleTrackDto> = HashMap::new();
+                for t in fetched {
+                    let d = SimpleTrackDto::from_yandex_owned(t, &liked, &disliked);
+                    by_id.insert(crate::spoof::base_id(&d.id), d);
+                }
+                for (id, index) in &ins_tracks {
+                    if let Some(d) = by_id.remove(&crate::spoof::base_id(id)) {
+                        let pos = crate::spoof::insert_pos(*index, dto.tracks.len());
+                        dto.tracks.insert(pos, d);
+                    }
+                }
+            }
+        }
+        if !ins_albums.is_empty() {
+            let present: std::collections::HashSet<String> = dto
+                .albums
+                .iter()
+                .map(|a| crate::spoof::base_id(&a.id))
+                .collect();
+            // Fetch concurrently (buffer_unordered, like the metadata
+            // top-up in library.rs), then insert in recorded order below.
+            let targets: Vec<(usize, u32)> = ins_albums
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (id, _))| {
+                    if present.contains(&crate::spoof::base_id(id)) {
+                        None
+                    } else {
+                        id.parse::<u32>().ok().map(|album_num| (i, album_num))
+                    }
+                })
+                .collect();
+            if !targets.is_empty() {
+                let api = ctx.core.api.clone();
+                let fetched: Vec<(usize, Option<SimpleAlbumDto>)> = futures::stream::iter(targets)
+                    .map(|(i, album_num)| {
+                        let api = api.clone();
+                        async move {
+                            let dto = api
+                                .fetch_album_with_tracks(album_num)
+                                .await
+                                .ok()
+                                .map(SimpleAlbumDto::from_yandex);
+                            (i, dto)
+                        }
+                    })
+                    .buffer_unordered(4)
+                    .collect()
+                    .await;
+                let mut by_idx: HashMap<usize, SimpleAlbumDto> = fetched
+                    .into_iter()
+                    .filter_map(|(i, dto)| dto.map(|dto| (i, dto)))
+                    .collect();
+                for (i, (_, index)) in ins_albums.iter().enumerate() {
+                    if let Some(album_dto) = by_idx.remove(&i) {
+                        let pos = crate::spoof::insert_pos(*index, dto.albums.len());
+                        dto.albums.insert(pos, album_dto);
+                    }
+                }
+            }
+        }
+    }
+
+    Some(dto)
 }
 
 pub async fn get_playlist_details(

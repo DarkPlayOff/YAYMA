@@ -16,6 +16,9 @@ import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
+/// Destructive-action text color shared by context menus and dialogs.
+const Color dangerColor = Color(0xFFE57373);
+
 /// App-styled M3E modal sheet. Content owns its own padding: the M3E default
 /// 24dp inner padding would double the padding each sheet already sets.
 Future<T?> showAppBottomSheet<T>({
