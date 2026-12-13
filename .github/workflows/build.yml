@@ -21,6 +21,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Sync pubspec version from tag
+        uses: ./.github/actions/sync-pubspec-version
+
       - name: System Init
         run: |
           sudo apt-get update
@@ -87,6 +90,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Sync pubspec version from tag
+        uses: ./.github/actions/sync-pubspec-version
 
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
@@ -177,6 +183,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Sync pubspec version from tag
+        uses: ./.github/actions/sync-pubspec-version
 
       - name: System Init
         run: |
@@ -287,6 +296,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Sync pubspec version from tag
+        uses: ./.github/actions/sync-pubspec-version
 
       - name: Setup Rust
         uses: ./.github/actions/setup-rust

@@ -1,0 +1,53 @@
+name: Sync pubspec version from tag
+description: >-
+  On a vX.Y.Z tag build, rewrite the version in src/pubspec.yaml to the tag
+  version (keeping the +build suffix). That one file feeds both Flutter
+  (Android versionName, Windows/macOS version resources) and the Rust
+  updater (build.rs bakes PUBSPEC_VERSION from it), so forgetting the manual
+  bump can no longer ship a release whose in-app version lags the tag —
+  which made the updater offer the same update forever. No-op for non-tag
+  builds; fails on a malformed tag or when pubspec is already ahead of it.
+
+runs:
+  using: composite
+  steps:
+    - name: Sync pubspec version from tag
+      shell: bash
+      run: |
+        if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+          echo "Not a tag build ($GITHUB_REF); keeping pubspec version as-is"
+          exit 0
+        fi
+
+        VERSION=${GITHUB_REF#refs/tags/v}
+        if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::Tag '$GITHUB_REF_NAME' is not vX.Y.Z; refusing to guess the version"
+          exit 1
+        fi
+
+        CURRENT=$(sed -n 's/^version:[[:space:]]*\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' src/pubspec.yaml | head -n 1)
+        if [ -z "$CURRENT" ]; then
+          echo "::error::No version found in src/pubspec.yaml"
+          exit 1
+        fi
+
+        if [ "$VERSION" = "$CURRENT" ]; then
+          echo "pubspec version $CURRENT already matches tag v$VERSION"
+          exit 0
+        fi
+
+        # Numeric x.y.z compare (sort -V is GNU-only; macOS sort lacks it).
+        TAG_OLDER=$(awk -v tag="$VERSION" -v cur="$CURRENT" 'BEGIN {
+          split(tag, t, "."); split(cur, c, ".");
+          for (i = 1; i <= 3; i++) if (t[i] != c[i]) { print(t[i] < c[i] ? 1 : 0); exit }
+          print 0 }')
+        if [ "$TAG_OLDER" = "1" ]; then
+          echo "::error::pubspec version $CURRENT is ahead of tag v$VERSION — fix the tag or revert the early bump"
+          exit 1
+        fi
+
+        echo "Syncing pubspec version $CURRENT -> $VERSION (tag)"
+        # .bak suffix: BSD sed (macOS) requires an extension argument for -i.
+        sed -i.bak -E "s/^version: [0-9]+\.[0-9]+\.[0-9]+/version: $VERSION/" src/pubspec.yaml
+        rm -f src/pubspec.yaml.bak
+        grep '^version:' src/pubspec.yaml
