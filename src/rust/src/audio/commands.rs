@@ -53,7 +53,6 @@ pub enum AudioMessage {
     RestoreQueue(Vector<Track>, usize, bool, Duration),
     LoadContext(PlaybackContext, Vector<Track>, usize, u64),
     QueueTrack(Track),
-    PlayTrackNext(Track),
     RemoveFromQueue(usize),
     ClearQueue,
     /// Moves the queue entry at `from` to `to`, keeping the current track

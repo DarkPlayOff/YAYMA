@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:m3e_core/m3e_core.dart';
@@ -20,10 +21,15 @@ class TrackSpoofDialog extends StatefulWidget {
   final String title;
   final List<TrackArtistDto> artists;
 
+  /// Android presentation: a bottom sheet instead of the desktop dialog
+  /// panel (the app-wide overlay split, as in `showQueuePanel`).
+  final bool bottomSheet;
+
   const TrackSpoofDialog({
     required this.trackId,
     required this.title,
     required this.artists,
+    this.bottomSheet = false,
     super.key,
   });
 
@@ -33,6 +39,18 @@ class TrackSpoofDialog extends StatefulWidget {
     required String title,
     required List<TrackArtistDto> artists,
   }) {
+    if (Platform.isAndroid) {
+      return showAppBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (_) => TrackSpoofDialog(
+          trackId: trackId,
+          title: title,
+          artists: artists,
+          bottomSheet: true,
+        ),
+      );
+    }
     return showDialog<void>(
       context: context,
       builder: (context) =>
@@ -236,133 +254,167 @@ class _TrackSpoofDialogState extends State<TrackSpoofDialog> {
               ? 'Файл не выбран'
               : '${baseName(storedFile)} (своя подмена)');
 
-    return AppDialog(
-      title: 'Подменить трек',
-      contentWidth: 440,
-      content: _loading
-          ? const SizedBox(
-              height: 120,
-              child: Center(child: CircularProgressIndicator()),
-            )
-          : SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (spoof != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
+    final content = _loading
+        ? const SizedBox(
+            height: 120,
+            child: Center(child: CircularProgressIndicator()),
+          )
+        : SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (spoof != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      [
+                        if (spoof.hasAuto) 'Есть автоматическая подмена',
+                        if (spoof.hasLocal) 'Есть своя подмена',
+                        if (!spoof.hasAuto && !spoof.hasLocal)
+                          'Подмены пока нет — пустые поля ничего не меняют',
+                      ].join(' · '),
+                      style: TextStyle(
+                        color: cs.onSurfaceVariant,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                _field(
+                  context,
+                  controller: _titleController,
+                  label: 'Название',
+                  hint: widget.title,
+                ),
+                const SizedBox(height: 14),
+                _field(
+                  context,
+                  controller: _artistsController,
+                  label: 'Исполнители (через запятую)',
+                ),
+                const SizedBox(height: 14),
+                _field(
+                  context,
+                  controller: _coverController,
+                  label: 'Обложка (URL)',
+                  hint: 'https://…/%%',
+                ),
+                const SizedBox(height: 14),
+                _field(
+                  context,
+                  controller: _audioUrlController,
+                  label: 'Аудио (URL)',
+                  hint: 'Прямая ссылка на mp3/flac',
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Аудио (файл на устройстве)',
+                  style: TextStyle(
+                    color: cs.onSurfaceVariant,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    M3EOutlinedButton.icon(
+                      onPressed: _pickAudioFile,
+                      icon: const Icon(Icons.folder_open_rounded, size: 18),
+                      label: const Text('Выбрать файл'),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
                       child: Text(
-                        [
-                          if (spoof.hasAuto) 'Есть автоматическая подмена',
-                          if (spoof.hasLocal) 'Есть своя подмена',
-                          if (!spoof.hasAuto && !spoof.hasLocal)
-                            'Подмены пока нет — пустые поля ничего не меняют',
-                        ].join(' · '),
+                        audioFileLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: cs.onSurfaceVariant,
                           fontSize: 13,
                         ),
                       ),
                     ),
-                  _field(
-                    context,
-                    controller: _titleController,
-                    label: 'Название',
-                    hint: widget.title,
-                  ),
-                  const SizedBox(height: 14),
-                  _field(
-                    context,
-                    controller: _artistsController,
-                    label: 'Исполнители (через запятую)',
-                  ),
-                  const SizedBox(height: 14),
-                  _field(
-                    context,
-                    controller: _coverController,
-                    label: 'Обложка (URL)',
-                    hint: 'https://…/%%',
-                  ),
-                  const SizedBox(height: 14),
-                  _field(
-                    context,
-                    controller: _audioUrlController,
-                    label: 'Аудио (URL)',
-                    hint: 'Прямая ссылка на mp3/flac',
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    'Аудио (файл на устройстве)',
-                    style: TextStyle(
-                      color: cs.onSurfaceVariant,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      M3EOutlinedButton.icon(
-                        onPressed: _pickAudioFile,
-                        icon: const Icon(Icons.folder_open_rounded, size: 18),
-                        label: const Text('Выбрать файл'),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          audioFileLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: cs.onSurfaceVariant,
-                            fontSize: 13,
-                          ),
+                    if (storedFile != null && _pickedAudioPath == null)
+                      IconButton(
+                        onPressed: () => setState(() => _clearAudioFile = true),
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          semanticLabel: 'Удалить свой файл аудио',
                         ),
                       ),
-                      if (storedFile != null && _pickedAudioPath == null)
-                        IconButton(
-                          onPressed: () =>
-                              setState(() => _clearAudioFile = true),
-                          icon: const Icon(
-                            Icons.delete_outline_rounded,
-                            semanticLabel: 'Удалить свой файл аудио',
-                          ),
-                        ),
-                    ],
+                  ],
+                ),
+                const SizedBox(height: 10),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Отключить автоматическую подмену'),
+                  subtitle: Text(
+                    'Не применять подмену из remote-списка к этому треку',
+                    style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
                   ),
-                  const SizedBox(height: 10),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Отключить автоматическую подмену'),
-                    subtitle: Text(
-                      'Не применять подмену из remote-списка к этому треку',
-                      style: TextStyle(
-                        color: cs.onSurfaceVariant,
-                        fontSize: 12,
-                      ),
-                    ),
-                    value: _autoDisabled,
-                    onChanged: (value) => setState(() => _autoDisabled = value),
-                  ),
-                ],
+                  value: _autoDisabled,
+                  onChanged: (value) => setState(() => _autoDisabled = value),
+                ),
+              ],
+            ),
+          );
+
+    final actions = [
+      if (spoof?.hasLocal ?? false)
+        M3ETextButton(
+          onPressed: _saving ? null : () => unawaited(_reset()),
+          child: const Text(
+            'Сбросить свою подмену',
+            style: TextStyle(color: dangerColor),
+          ),
+        ),
+      AppDialog.cancelButton(context),
+      M3EFilledButton(
+        onPressed: (_loading || _saving) ? null : () => unawaited(_save()),
+        child: const Text('Сохранить'),
+      ),
+    ];
+
+    if (!widget.bottomSheet) {
+      return AppDialog(
+        title: 'Подменить трек',
+        contentWidth: 440,
+        content: content,
+        actions: actions,
+      );
+    }
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        // Bottom inset grows by the keyboard height in sheet mode, so the
+        // text fields above stay visible instead of hiding behind it.
+        padding: EdgeInsets.fromLTRB(
+          16,
+          4,
+          16,
+          8 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 12),
+              child: Text(
+                'Подменить трек',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
-      actions: [
-        if (spoof?.hasLocal ?? false)
-          M3ETextButton(
-            onPressed: _saving ? null : () => unawaited(_reset()),
-            child: const Text(
-              'Сбросить свою подмену',
-              style: TextStyle(color: dangerColor),
-            ),
-          ),
-        AppDialog.cancelButton(context),
-        M3EFilledButton(
-          onPressed: (_loading || _saving) ? null : () => unawaited(_save()),
-          child: const Text('Сохранить'),
+            Flexible(child: content),
+            const SizedBox(height: 8),
+            Row(mainAxisAlignment: MainAxisAlignment.end, children: actions),
+          ],
         ),
-      ],
+      ),
     );
   }
 }

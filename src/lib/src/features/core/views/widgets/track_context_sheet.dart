@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
+import 'package:yayma/src/features/core/theme/app_theme.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/theme/cover_palette.dart';
 import 'package:yayma/src/features/core/views/widgets/app_context_menu.dart';
@@ -33,7 +36,9 @@ class TrackContextSheetHeader {
 /// A sheet action; the same model the desktop context menu uses.
 typedef TrackSheetAction = AppContextMenuItem<String>;
 
-/// Bottom menu (sheet) with actions on a track (Android).
+/// Menu with actions on a track: a bottom sheet on Android, a floating
+/// dialog panel on desktop (the app-wide overlay split, as in
+/// `showQueuePanel`/`showRoomSheet`).
 /// At the top — cover with title and track version, below — artists, then a
 /// row of [quickActions] (icon + label), at the bottom — the rest of the
 /// actions. Items with [TrackSheetAction.subItems] open a nested sheet.
@@ -52,64 +57,191 @@ Future<void> showTrackContextSheet<T>(
   List<AppContextMenuItem<T>> Function()? quickActions,
   ValueListenable<int>? subSheetRebuildOn,
 }) {
-  return showAppBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (sheetContext) {
-      final scheme = Theme.of(sheetContext).colorScheme;
+  Widget body({required bool floating}) => _CoverThemedSheetBody<T>(
+    header: header,
+    actions: actions,
+    onSelected: onSelected,
+    quickActions: quickActions,
+    subSheetRebuildOn: subSheetRebuildOn,
+    floating: floating,
+  );
 
-      return SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _SheetHeader(header),
-              if (quickActions != null)
-                SignalBuilder(
-                  builder: (context) {
-                    final quick = quickActions();
-                    if (quick.isEmpty) return const SizedBox.shrink();
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (final action in quick)
-                            Expanded(
-                              child: _QuickActionButton(
-                                action,
-                                onSelected,
-                                subSheetRebuildOn: subSheetRebuildOn,
-                              ),
+  if (Platform.isAndroid) {
+    return showAppBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => body(floating: false),
+    );
+  }
+
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) => Dialog(
+      shape: AppDialog.shapeOf(dialogContext),
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 40),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 480,
+          maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.85,
+        ),
+        child: body(floating: true),
+      ),
+    ),
+  );
+}
+
+/// Sheet body recoloured from the context track's own cover. The header
+/// blobs already tint from that cover; the rest of the sheet used the
+/// ambient (playing-track) theme, which read as a patchwork when the two
+/// tracks differed. Loads the cheap tint-derived scheme and rebuilds
+/// under it; until it lands the sheet keeps the ambient theme.
+class _CoverThemedSheetBody<T> extends StatefulWidget {
+  final TrackContextSheetHeader header;
+  final List<AppContextMenuItem<T>> actions;
+  final void Function(T value) onSelected;
+  final List<AppContextMenuItem<T>> Function()? quickActions;
+  final ValueListenable<int>? subSheetRebuildOn;
+
+  /// Desktop dialog mode: the panel paints its own themed surface on all
+  /// corners (the dialog itself is transparent), instead of relying on
+  /// the sheet container's background.
+  final bool floating;
+
+  const _CoverThemedSheetBody({
+    required this.header,
+    required this.actions,
+    required this.onSelected,
+    this.quickActions,
+    this.subSheetRebuildOn,
+    this.floating = false,
+  });
+
+  @override
+  State<_CoverThemedSheetBody<T>> createState() =>
+      _CoverThemedSheetBodyState<T>();
+}
+
+class _CoverThemedSheetBodyState<T> extends State<_CoverThemedSheetBody<T>> {
+  List<Color>? _tint;
+  bool _requested = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_requested) return;
+    _requested = true;
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    // The same tint _SheetHeader blooms from — loaded once here and handed
+    // down, instead of the header fetching it separately.
+    final pixels = (96 * MediaQuery.devicePixelRatioOf(context)).round();
+    final tint = await coverTint(
+      coverUrl: widget.header.coverUrl,
+      localUri: widget.header.localCoverUri,
+      pixels: pixels,
+    );
+    if (!mounted) return;
+    setState(() => _tint = tint);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ambient = Theme.of(context);
+    final tint = _tint;
+    // Same derivation as the playing track's scheme (cover_palette), but
+    // seeded from the cheap tint instead of waiting for the quantizer.
+    final coverScheme = (tint == null || tint.isEmpty)
+        ? null
+        : appColorScheme(M3EColorScheme.dark(seedColor: tint.first));
+    final theme = coverScheme == null ? ambient : buildAppTheme(coverScheme);
+    final scheme = theme.colorScheme;
+
+    final content = SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _SheetHeader(widget.header, tint: tint),
+            if (widget.quickActions != null)
+              SignalBuilder(
+                builder: (context) {
+                  final quick = widget.quickActions!();
+                  if (quick.isEmpty) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final action in quick)
+                          Expanded(
+                            child: _QuickActionButton(
+                              action,
+                              widget.onSelected,
+                              subSheetRebuildOn: widget.subSheetRebuildOn,
                             ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              Divider(
-                height: 1,
-                indent: 12,
-                endIndent: 12,
-                color: scheme.onSurface.withValues(alpha: 0.08),
+                          ),
+                      ],
+                    ),
+                  );
+                },
               ),
-              const SizedBox(height: 4),
-              ...actions.map(
-                (action) => _SheetActionTile(
-                  action,
-                  onSelected,
-                  subSheetRebuildOn: subSheetRebuildOn,
-                ),
+            Divider(
+              height: 1,
+              indent: 12,
+              endIndent: 12,
+              color: scheme.onSurface.withValues(alpha: 0.08),
+            ),
+            const SizedBox(height: 4),
+            ...widget.actions.map(
+              (action) => _SheetActionTile(
+                action,
+                widget.onSelected,
+                subSheetRebuildOn: widget.subSheetRebuildOn,
               ),
-            ],
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (widget.floating) {
+      // Desktop dialog: paint the themed surface on all corners; the
+      // transparent dialog shape clips it. The padding keeps the content
+      // off the panel edges, like the sheet's own side insets.
+      return Theme(
+        data: theme,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadius.xxl),
+          child: ColoredBox(
+            color: surfaceOverlay(scheme.surfaceContainerHighest),
+            child: Padding(padding: const EdgeInsets.all(10), child: content),
           ),
         ),
       );
-    },
-  );
+    }
+
+    if (coverScheme == null) return content;
+
+    // The sheet container outside keeps the ambient background, so paint
+    // the recoloured surface behind the content ourselves (clipped to the
+    // sheet's top corners).
+    return Theme(
+      data: theme,
+      child: ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        child: ColoredBox(
+          color: surfaceOverlay(scheme.surfaceContainerHighest),
+          child: content,
+        ),
+      ),
+    );
+  }
 }
 
 /// Nested menu (sheet) — list of options with an optional title (Android).
@@ -125,56 +257,84 @@ Future<void> showTrackSubActionSheet<T>(
   String? title,
   ValueListenable<int>? rebuildOn,
 }) {
-  return showAppBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (sheetContext) {
-      final scheme = Theme.of(sheetContext).colorScheme;
+  Widget buildContent(BuildContext sheetContext) {
+    final scheme = Theme.of(sheetContext).colorScheme;
 
-      final header = title == null
-          ? const SizedBox(height: 8)
-          : Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
-              child: Text(
-                title,
-                style: TextStyle(
-                  color: scheme.onSurfaceVariant,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
+    final header = title == null
+        ? const SizedBox(height: 8)
+        : Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
+            child: Text(
+              title,
+              style: TextStyle(
+                color: scheme.onSurfaceVariant,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
               ),
-            );
+            ),
+          );
 
-      final content = SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: ValueListenableBuilder<int>(
-            valueListenable: rebuildOn ?? _dummyRebuildVersions,
-            builder: (sheetContext, _, _) {
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  header,
-                  // The item closes the sheet itself (Navigator.pop in
-                  // _SheetActionTile), so a second pop is NOT needed here —
-                  // otherwise the router stack breaks.
-                  ...actionsBuilder().map(
-                    (action) => _SheetActionTile(
-                      action,
-                      onSelected,
-                      subSheetRebuildOn: rebuildOn,
-                    ),
+    final content = SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: ValueListenableBuilder<int>(
+          valueListenable: rebuildOn ?? _dummyRebuildVersions,
+          builder: (sheetContext, _, _) {
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                header,
+                // The item closes the sheet itself (Navigator.pop in
+                // _SheetActionTile), so a second pop is NOT needed here —
+                // otherwise the router stack breaks.
+                ...actionsBuilder().map(
+                  (action) => _SheetActionTile(
+                    action,
+                    onSelected,
+                    subSheetRebuildOn: rebuildOn,
                   ),
-                ],
-              );
-            },
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    return content;
+  }
+
+  if (Platform.isAndroid) {
+    return showAppBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: buildContent,
+    );
+  }
+
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) => Dialog(
+      shape: AppDialog.shapeOf(dialogContext),
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 40),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 400,
+          maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.85,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadius.xxl),
+          child: ColoredBox(
+            color: surfaceOverlay(
+              Theme.of(dialogContext).colorScheme.surfaceContainerHighest,
+            ),
+            child: buildContent(dialogContext),
           ),
         ),
-      );
-      return content;
-    },
+      ),
+    ),
   );
 }
 
@@ -198,7 +358,11 @@ Future<void> showAppActionSheet<T>(
 class _SheetHeader extends StatefulWidget {
   final TrackContextSheetHeader header;
 
-  const _SheetHeader(this.header);
+  /// Tint already loaded by the sheet body; when set, the header does not
+  /// fetch its own.
+  final List<Color>? tint;
+
+  const _SheetHeader(this.header, {this.tint});
 
   @override
   State<_SheetHeader> createState() => _SheetHeaderState();
@@ -206,20 +370,30 @@ class _SheetHeader extends StatefulWidget {
 
 class _SheetHeaderState extends State<_SheetHeader>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _entrance = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 620),
-  )..forward();
+  late final AnimationController _entrance;
+  late final Animation<double> _fade;
+  late final Animation<double> _coverScale;
 
-  late final Animation<double> _fade = CurvedAnimation(
-    parent: _entrance,
-    curve: const Interval(0.1, 1, curve: Curves.easeOut),
-  );
-
-  late final Animation<double> _coverScale = Tween<double>(
-    begin: 0.9,
-    end: 1,
-  ).animate(_fade);
+  @override
+  void initState() {
+    super.initState();
+    _entrance = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 620),
+    );
+    _fade = CurvedAnimation(
+      parent: _entrance,
+      curve: const Interval(0.1, 1, curve: Curves.easeOut),
+    );
+    _coverScale = Tween<double>(begin: 0.9, end: 1).animate(_fade);
+    // Desktop opens the menu as a floating panel: no entrance animation
+    // for the cover and title there.
+    if (Platform.isAndroid) {
+      _entrance.forward();
+    } else {
+      _entrance.value = 1.0;
+    }
+  }
 
   List<Color> _tint = const [];
   bool _tintRequested = false;
@@ -235,6 +409,7 @@ class _SheetHeaderState extends State<_SheetHeader>
   }
 
   Future<void> _loadTint() async {
+    if (widget.tint != null) return;
     final header = widget.header;
     final tint = await coverTint(
       coverUrl: header.coverUrl,
@@ -254,11 +429,12 @@ class _SheetHeaderState extends State<_SheetHeader>
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final header = widget.header;
+    final tint = widget.tint ?? _tint;
 
     return ClipRect(
       child: Stack(
         children: [
-          if (_tint.isNotEmpty)
+          if (tint.isNotEmpty)
             Positioned.fill(
               child: IgnorePointer(
                 child: TweenAnimationBuilder<double>(
@@ -267,7 +443,7 @@ class _SheetHeaderState extends State<_SheetHeader>
                   curve: Curves.easeOut,
                   builder: (context, value, child) =>
                       Opacity(opacity: value, child: child),
-                  child: _BreathingTint(colors: _tint),
+                  child: _BreathingTint(colors: tint),
                 ),
               ),
             ),
@@ -543,6 +719,16 @@ class _SheetActionTile<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+
+    if (action.isSeparator) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+        child: Divider(
+          height: 1,
+          color: scheme.onSurface.withValues(alpha: 0.08),
+        ),
+      );
+    }
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),

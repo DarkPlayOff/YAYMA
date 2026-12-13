@@ -8,6 +8,7 @@ import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/app_error.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
+import 'package:yayma/src/features/core/views/widgets/app_context_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/audio_quality_sheet.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
@@ -19,6 +20,7 @@ import 'package:yayma/src/features/core/views/widgets/track_spoof_dialog.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
+import 'package:yayma/src/features/rooms/views/room_sheet.dart';
 import 'package:yayma/src/rust/api/content.dart' as rust;
 import 'package:yayma/src/rust/api/library.dart' as rust_library;
 import 'package:yayma/src/rust/api/models.dart';
@@ -94,6 +96,7 @@ class TrackContextActions {
         false;
     if (!context.mounted) return;
     final likedOverride = signal<bool?>(initialLiked);
+    final dislikedOverride = signal<bool?>(initialDisliked);
 
     await showTrackContextSheet(
       context,
@@ -106,14 +109,17 @@ class TrackContextActions {
       ),
       subSheetRebuildOn: _membershipVersion,
       onSelected: (value) {
-        if (value == 'like') {
-          likedOverride.value = !(likedOverride.value ?? false);
+        if (value == 'like' || value == 'dislike') {
+          final override = value == 'like' ? likedOverride : dislikedOverride;
+          override.value = !(override.value ?? false);
           unawaited(
             handle(context, value).then((_) async {
-              final liked = await runRustFetch(
-                (ctx) => rust_library.trackIsLiked(ctx: ctx, trackId: trackId),
+              final state = await runRustFetch(
+                (ctx) => value == 'like'
+                    ? rust_library.trackIsLiked(ctx: ctx, trackId: trackId)
+                    : rust_library.trackIsDisliked(ctx: ctx, trackId: trackId),
               );
-              if (liked != null) likedOverride.value = liked;
+              if (state != null) override.value = state;
             }),
           );
           return;
@@ -121,9 +127,11 @@ class TrackContextActions {
         unawaited(handle(context, value));
       },
       quickActions: () {
-        // Rust is the only owner of the liked state; the override starts from
-        // the value fetched on open and is re-read after every toggle.
+        // Rust is the only owner of the liked/disliked state; the overrides
+        // start from the values fetched on open and are re-read after
+        // every toggle.
         final isLiked = likedOverride.value ?? false;
+        final isDisliked = dislikedOverride.value ?? false;
         return [
           TrackSheetAction(
             label: 'В плейлист',
@@ -131,6 +139,15 @@ class TrackContextActions {
             subSheetTitle: 'Добавить в плейлист',
             onSubSheetOpen: refreshMembership,
             subItems: buildPlaylistSubActions,
+          ),
+          TrackSheetAction(
+            value: 'dislike',
+            label: isDisliked ? 'Убрать дизлайк' : 'Не нравится',
+            icon: isDisliked
+                ? Icons.heart_broken_rounded
+                : Icons.heart_broken_outlined,
+            isSelected: isDisliked,
+            keepOpen: true,
           ),
           TrackSheetAction(
             value: 'like',
@@ -160,29 +177,22 @@ class TrackContextActions {
         // something is already playing, i.e. there is a queue to insert into.
         if (playerStateSignal.value?.currentTrack != null) ...[
           const TrackSheetAction(
-            value: 'play_next',
-            label: 'Играть следующим',
-            icon: Icons.queue_rounded,
-          ),
-          const TrackSheetAction(
             value: 'add_last',
             label: 'Добавить в конец очереди',
             icon: Icons.playlist_add_rounded,
           ),
         ],
+        const TrackSheetAction(
+          value: 'room',
+          label: 'Комната',
+          icon: Icons.people_alt_rounded,
+        ),
         if (roomActiveSignal())
           const TrackSheetAction(
             value: 'room_queue',
             label: 'В очередь комнаты',
             icon: Icons.group_rounded,
           ),
-        TrackSheetAction(
-          value: 'dislike',
-          label: initialDisliked ? 'Убрать дизлайк' : 'Не нравится',
-          icon: initialDisliked
-              ? Icons.heart_broken_rounded
-              : Icons.heart_broken_outlined,
-        ),
         if (albumId != null)
           const TrackSheetAction(
             value: 'go_to_album',
@@ -200,11 +210,6 @@ class TrackContextActions {
           icon: Icons.link_rounded,
         ),
         const TrackSheetAction(
-          value: 'about',
-          label: 'О треке',
-          icon: Icons.info_outline_rounded,
-        ),
-        const TrackSheetAction(
           value: 'spoof',
           label: 'Подменить трек',
           icon: Icons.swap_horiz_rounded,
@@ -214,13 +219,20 @@ class TrackContextActions {
           label: 'Настройки звука',
           icon: Icons.tune_rounded,
         ),
-        if (downloaded.contains(trackId))
+        const TrackSheetAction(
+          value: 'about',
+          label: 'О треке',
+          icon: Icons.info_outline_rounded,
+        ),
+        if (downloaded.contains(trackId)) ...[
+          const AppContextMenuItem<String>.separator(),
           const TrackSheetAction(
             value: 'delete_downloaded',
             label: 'Удалить из загрузок',
             icon: Icons.remove_circle_outline_rounded,
             color: dangerColor,
           ),
+        ],
       ],
     );
     // Not disposed: the dismissed sheet's SignalBuilder may still rebuild
@@ -244,10 +256,10 @@ class TrackContextActions {
       // Queue additions are silent by design: the list itself is the
       // feedback (the track appears in the queue panel), and a toast would
       // also fire on no-op fetches where nothing was actually added.
-      case 'play_next':
-        await PlaybackController.playTrackNextInQueue(trackId);
       case 'add_last':
         await PlaybackController.addTrackToQueue(trackId);
+      case 'room':
+        await showRoomSheet(context);
       case 'room_queue':
         await addTrackIdToRoomQueue(trackId);
       case 'like':

@@ -35,27 +35,19 @@ class MiniPlateLayout {
   static double progressWidth(double plateWidth) => plateWidth - sideInset * 2;
 }
 
-/// Surface of the mini plate: background colour, opacity and border.
+/// Surface of the mini plate: background colour and border. The plate is
+/// fully opaque.
 ///
 /// The plate and its collapsed copy have to look identical, so they share
 /// this: a difference here shows up as the copy turning into a slightly
 /// different pill at the end of the collapse.
 class MiniPlateSurface {
-  /// Whether the lyrics style is active.
-  final bool lyricsStyle;
-
   final ColorScheme colorScheme;
 
-  const MiniPlateSurface({
-    required this.lyricsStyle,
-    required this.colorScheme,
-  });
+  const MiniPlateSurface({required this.colorScheme});
 
   /// Background colour of the plate.
   Color get color => surfaceOverlay(colorScheme.surfaceContainerHighest);
-
-  /// Opacity of the plate background.
-  double get alpha => lyricsStyle ? 0.5 : 0.9;
 
   Color get borderColor => colorScheme.onSurface.withValues(alpha: 0.08);
 }

@@ -10,6 +10,7 @@ import 'package:yayma/src/features/core/views/widgets/morphing_play_button.dart'
 import 'package:yayma/src/features/core/views/widgets/quality_selector.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
+import 'package:yayma/src/features/core/views/widgets/track_context_actions.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/playback/views/queue_panel.dart';
@@ -291,6 +292,34 @@ class _HomeTrackHeaderState extends State<_HomeTrackHeader> {
                         ? (widget.isNarrow ? 18 : 28)
                         : (widget.isNarrow ? 22 : 36),
                   ),
+                  if (meta.id != null) ...[
+                    const SizedBox(width: 6),
+                    IconButton(
+                      icon: const Icon(
+                        Icons.more_vert_rounded,
+                        semanticLabel: 'Действия',
+                      ),
+                      iconSize: widget.small ? 20 : 26,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      // Square-rounded hover backdrop, like the
+                      // neighbouring player buttons (theme radius 14).
+                      style: IconButton.styleFrom(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () => unawaited(
+                        TrackContextActions(
+                          trackId: meta.id!,
+                          title: meta.title,
+                          version: meta.version,
+                          artists: meta.artists,
+                          albumId: meta.albumId,
+                          coverUrl: meta.coverUrl,
+                        ).showSheet(context),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

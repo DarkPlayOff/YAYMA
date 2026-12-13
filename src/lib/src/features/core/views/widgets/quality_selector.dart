@@ -34,16 +34,18 @@ class CommonQualitySelector extends SignalWidget {
         final items = <AppContextMenuItem<dynamic>>[];
 
         if (meta.codec != null || meta.bitrateKbps != null) {
-          items.add(
-            AppContextMenuItem(
-              label: <String>[
-                if (meta.codec != null) meta.codec!.toUpperCase(),
-                if (meta.bitrateKbps != null) '${meta.bitrateKbps} кбит/с',
-              ].join(' · '),
-              icon: Icons.info_outline_rounded,
-              color: accentColor,
-            ),
-          );
+          items
+            ..add(
+              AppContextMenuItem(
+                label: <String>[
+                  if (meta.codec != null) meta.codec!.toUpperCase(),
+                  if (meta.bitrateKbps != null) '${meta.bitrateKbps} кбит/с',
+                ].join(' · '),
+                icon: Icons.info_outline_rounded,
+                color: accentColor,
+              ),
+            )
+            ..add(const AppContextMenuItem<dynamic>.separator());
         }
 
         items.addAll([
@@ -77,6 +79,7 @@ class CommonQualitySelector extends SignalWidget {
             isSelected: quality == AudioQuality.high,
             color: quality == AudioQuality.high ? accentColor : null,
           ),
+          const AppContextMenuItem<dynamic>.separator(),
           // Linux routing belongs to the sound server (pavucontrol, GNOME/KDE
           // settings); the picker would only offer the default, so hide it.
           if (!Platform.isLinux)

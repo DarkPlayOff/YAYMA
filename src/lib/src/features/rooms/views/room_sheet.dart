@@ -53,11 +53,19 @@ class _RoomSheet extends StatelessWidget {
       builder: (context) {
         final session = roomSessionSignal();
         final content = SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-            child: session == null
-                ? const _JoinForm()
-                : _RoomInfo(session: session),
+          // The bottom sheet does not move for the keyboard, so shrink the
+          // scroll viewport by the keyboard height ourselves: the code
+          // field then stays visible (and scrollable into view) above it.
+          child: Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+              child: session == null
+                  ? const _JoinForm()
+                  : _RoomInfo(session: session),
+            ),
           ),
         );
 

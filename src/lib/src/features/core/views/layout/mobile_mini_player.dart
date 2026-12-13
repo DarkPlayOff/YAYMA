@@ -6,7 +6,6 @@ import 'package:flutter/gestures.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
-import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/layout/mobile_full_player.dart';
 import 'package:yayma/src/features/core/views/layout/mobile_plate.dart';
@@ -235,14 +234,8 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer> {
       builder: (context) {
         final theme = Theme.of(context);
         final colorScheme = theme.colorScheme;
-        final navState = currentNavStateSignal.value;
-        final showLyrics = showLyricsSignal.value;
-        final isHome = navState.section == AppSection.home;
 
-        final surface = MiniPlateSurface(
-          lyricsStyle: isHome && showLyrics,
-          colorScheme: colorScheme,
-        );
+        final surface = MiniPlateSurface(colorScheme: colorScheme);
 
         final screenWidth = MediaQuery.sizeOf(context).width;
         final defaultWidth = screenWidth - MiniPlateLayout.sideInset * 2;
@@ -315,7 +308,7 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer> {
                       child: Container(
                         key: _plateKey,
                         decoration: BoxDecoration(
-                          color: surface.color.withValues(alpha: surface.alpha),
+                          color: surface.color,
                           borderRadius: BorderRadius.circular(AppRadius.xxxl),
                         ),
                         // The border is a foreground decoration on purpose: a
@@ -493,14 +486,7 @@ class _MiniProgressBarState extends State<_MiniProgressBar> {
           final theme = Theme.of(context);
           final colorScheme = theme.colorScheme;
 
-          final navState = currentNavStateSignal.value;
-          final showLyrics = showLyricsSignal.value;
-          final isHome = navState.section == AppSection.home;
-
-          final surface = MiniPlateSurface(
-            lyricsStyle: isHome && showLyrics,
-            colorScheme: colorScheme,
-          );
+          final surface = MiniPlateSurface(colorScheme: colorScheme);
 
           return SizedBox(
             height: 16,
@@ -580,9 +566,7 @@ class _MiniProgressBarState extends State<_MiniProgressBar> {
                             vertical: 4,
                           ),
                           decoration: BoxDecoration(
-                            color: surface.color.withValues(
-                              alpha: surface.alpha,
-                            ),
+                            color: surface.color,
                             borderRadius: BorderRadius.circular(AppRadius.xs),
                             border: Border.all(color: surface.borderColor),
                             boxShadow: [

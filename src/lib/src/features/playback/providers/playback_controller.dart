@@ -211,11 +211,6 @@ class PlaybackController {
   static Future<void> reorderQueue(int from, int to) =>
       runRustAction((ctx) => rust.queueReorder(ctx: ctx, from: from, to: to));
 
-  /// Puts [trackId] right after the currently playing track. Returns whether
-  /// the call succeeded, so callers can show their own success feedback.
-  static Future<bool> playTrackNextInQueue(String trackId) =>
-      runRustAction((ctx) => rust.queueAddNext(ctx: ctx, trackId: trackId));
-
   /// Appends [trackId] to the end of the playback queue. Returns whether the
   /// call succeeded, so callers can show their own success feedback.
   static Future<bool> addTrackToQueue(String trackId) =>

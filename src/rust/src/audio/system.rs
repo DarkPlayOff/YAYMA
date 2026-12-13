@@ -816,7 +816,6 @@ impl AudioSystem {
                 self.load_context(ctx, tracks, index).await;
             }
             AudioMessage::QueueTrack(track) => self.queue.queue_track(track),
-            AudioMessage::PlayTrackNext(track) => self.queue.play_next(track),
             AudioMessage::RemoveFromQueue(idx) => self.queue.remove_track(idx),
             AudioMessage::ClearQueue => self.queue.clear(),
             AudioMessage::ReorderQueue(from, to) => self.queue.reorder(from, to),

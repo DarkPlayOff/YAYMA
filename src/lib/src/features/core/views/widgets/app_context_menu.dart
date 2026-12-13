@@ -25,6 +25,9 @@ class AppContextMenuItem<T> {
   /// Keep the sheet open after the action fires (quick toggles like "like").
   final bool keepOpen;
 
+  /// Group separator rendered as a divider instead of a tappable row.
+  final bool isSeparator;
+
   const AppContextMenuItem({
     required this.label,
     this.icon,
@@ -36,7 +39,21 @@ class AppContextMenuItem<T> {
     this.subSheetTitle,
     this.onSubSheetOpen,
     this.keepOpen = false,
+    this.isSeparator = false,
   });
+
+  const AppContextMenuItem.separator()
+    : label = '',
+      icon = null,
+      leading = null,
+      value = null,
+      color = null,
+      subItems = null,
+      isSelected = false,
+      subSheetTitle = null,
+      onSubSheetOpen = null,
+      keepOpen = false,
+      isSeparator = true;
 }
 
 class AppContextMenu<T> extends StatefulWidget {
@@ -252,6 +269,20 @@ class _AppContextMenuState<T> extends State<AppContextMenu<T>> {
     AppContextMenuItem<T> item,
     int index,
   ) {
+    if (item.isSeparator) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Divider(
+          height: 1,
+          indent: 12,
+          endIndent: 12,
+          color: Theme.of(
+            context,
+          ).colorScheme.onSurface.withValues(alpha: 0.12),
+        ),
+      );
+    }
+
     final leading =
         item.leading ??
         (item.icon != null

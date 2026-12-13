@@ -5,7 +5,6 @@ import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
-import 'package:yayma/src/features/core/views/widgets/app_context_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
@@ -60,13 +59,11 @@ class CommonTrackTile extends StatefulWidget {
 class _CommonTrackTileState extends State<CommonTrackTile> {
   final ValueNotifier<bool> _isHovered = ValueNotifier(false);
   final ValueNotifier<bool> _isPressed = ValueNotifier(false);
-  final ValueNotifier<bool> _isMenuOpen = ValueNotifier(false);
 
   @override
   void dispose() {
     _isHovered.dispose();
     _isPressed.dispose();
-    _isMenuOpen.dispose();
     super.dispose();
   }
 
@@ -113,14 +110,9 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
     );
   }
 
-  /// Open the bottom menu (sheet) with actions on a track.
+  /// Open the track menu: a bottom sheet on Android, a floating panel
+  /// dialog on desktop (see `showTrackContextSheet`).
   Future<void> _showTrackBottomSheet() => _trackActions.showSheet(context);
-
-  Future<void> _handleMenuAction(String value) async {
-    if (!mounted) return;
-    _isHovered.value = false;
-    await _trackActions.handle(context, value);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -134,20 +126,6 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
               horizontal: isNarrow ? 8 : 12,
               vertical: isNarrow ? 4 : 8,
             );
-
-        final menu = _TrackMenu(
-          trackId: widget.trackId,
-          albumId: widget.albumId,
-          onOpen: () {
-            _isMenuOpen.value = true;
-            unawaited(refreshTrackPlaylistMembership(widget.trackId));
-          },
-          onClose: () {
-            _isMenuOpen.value = false;
-            _isHovered.value = false;
-          },
-          onSelected: _handleMenuAction,
-        );
 
         return Material(
           color: Colors.transparent,
@@ -165,15 +143,10 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
             ).colorScheme.primary.withValues(alpha: 0.06),
             borderRadius: BorderRadius.circular(AppRadius.sm),
             child: AnimatedBuilder(
-              animation: Listenable.merge([
-                _isHovered,
-                _isMenuOpen,
-                _isPressed,
-              ]),
+              animation: Listenable.merge([_isHovered, _isPressed]),
               builder: (context, _) {
-                final isMenuOpen = _isMenuOpen.value;
                 final isPressed = _isPressed.value;
-                final showHighlighted = _isHovered.value || isMenuOpen;
+                final showHighlighted = _isHovered.value;
                 return AnimatedScale(
                   scale: isPressed ? 0.98 : 1.0,
                   duration: Duration(milliseconds: isPressed ? 80 : 180),
@@ -182,7 +155,7 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
                     duration: const Duration(milliseconds: 150),
                     padding: effectivePadding,
                     decoration: BoxDecoration(
-                      color: isMenuOpen
+                      color: showHighlighted
                           ? Theme.of(
                               context,
                             ).colorScheme.onSurface.withValues(alpha: 0.08)
@@ -238,7 +211,6 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
                           trailing: widget.trailing,
                           hoverActions: widget.hoverActions,
                           onShowSheet: _showTrackBottomSheet,
-                          menu: menu,
                         ),
                       ],
                     ),
@@ -253,184 +225,43 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
   }
 }
 
-/// Right side of a track row: the "more" button on Android, trailing widget
-/// and hover actions with the menu on desktop.
+/// Right side of a track row: the "more" button (always on Android, on
+/// hover on desktop), trailing widget and hover actions. The button opens
+/// the track menu — a sheet on Android, a floating panel on desktop.
 class _TrackTileActions extends StatelessWidget {
   final bool showHighlighted;
   final Widget? trailing;
   final List<Widget>? hoverActions;
   final VoidCallback onShowSheet;
-  final Widget menu;
 
   const _TrackTileActions({
     required this.showHighlighted,
     required this.onShowSheet,
-    required this.menu,
     this.trailing,
     this.hoverActions,
   });
 
+  Widget _menuButton(BuildContext context) {
+    return IconButton(
+      icon: Icon(
+        Icons.more_horiz_rounded,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        semanticLabel: 'Действия',
+      ),
+      onPressed: onShowSheet,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (Platform.isAndroid) {
-      return IconButton(
-        icon: Icon(
-          Icons.more_horiz_rounded,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-          semanticLabel: 'Действия',
-        ),
-        onPressed: onShowSheet,
-      );
-    }
+    if (Platform.isAndroid) return _menuButton(context);
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (!showHighlighted && trailing != null) trailing!,
-        if (showHighlighted) ...[...?hoverActions, menu],
+        if (showHighlighted) ...[...?hoverActions, _menuButton(context)],
       ],
-    );
-  }
-}
-
-/// Actions menu for a track: playlists, album, lyrics, link, wave, download.
-class _TrackMenu extends StatelessWidget {
-  final String trackId;
-  final String? albumId;
-  final VoidCallback onOpen;
-  final VoidCallback onClose;
-  final ValueChanged<String> onSelected;
-
-  const _TrackMenu({
-    required this.trackId,
-    required this.onOpen,
-    required this.onClose,
-    required this.onSelected,
-    this.albumId,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return SignalBuilder(
-      builder: (context) {
-        // Menu content is built lazily here; no subscription while the
-        // hosting tab is hidden.
-        final playlists = visibleSignal(context, playlistsSignal);
-        final membershipKinds =
-            visibleSignal(context, trackPlaylistMembershipSignal)[trackId] ??
-            const <int>{};
-        return AppContextMenu<String>(
-          onOpen: onOpen,
-          onClose: onClose,
-          onSelected: onSelected,
-          items: [
-            // Queue actions sit at the top, matching the desktop client. They
-            // only make sense when there is a queue to insert into.
-            if (visibleSignal(context, playerStateSignal)?.currentTrack !=
-                null) ...[
-              const AppContextMenuItem(
-                value: 'play_next',
-                label: 'Играть следующим',
-                icon: Icons.queue_rounded,
-              ),
-              const AppContextMenuItem(
-                value: 'add_last',
-                label: 'Добавить в конец очереди',
-                icon: Icons.playlist_add_rounded,
-              ),
-            ],
-            AppContextMenuItem(
-              label: 'Добавить в плейлист',
-              icon: Icons.playlist_add_rounded,
-              subItems: () => [
-                ...playlists.map(
-                  (p) => AppContextMenuItem(
-                    value: 'add_to_${p.kind}',
-                    label: p.title,
-                    icon: Icons.library_music_rounded,
-                    isSelected: membershipKinds.contains(p.kind),
-                    leading: p.coverUrl == null
-                        ? null
-                        : AppCover(
-                            coverUrl: p.coverUrl,
-                            url: p.coverUrl,
-                            size: 40,
-                          ),
-                  ),
-                ),
-                const AppContextMenuItem(
-                  value: 'create_playlist',
-                  label: 'Создать новый плейлист',
-                  icon: Icons.add_rounded,
-                ),
-              ],
-            ),
-            if (albumId != null)
-              const AppContextMenuItem(
-                value: 'go_to_album',
-                label: 'Перейти к альбому',
-                icon: Icons.album_rounded,
-              ),
-            const AppContextMenuItem(
-              value: 'lyrics',
-              label: 'Открыть текст',
-              icon: Icons.lyrics_rounded,
-            ),
-            const AppContextMenuItem(
-              value: 'copy_link',
-              label: 'Скопировать ссылку',
-              icon: Icons.link_rounded,
-            ),
-            const AppContextMenuItem(
-              value: 'wave',
-              label: 'Моя волна по треку',
-              icon: Icons.waves_rounded,
-            ),
-            const AppContextMenuItem(
-              value: 'about',
-              label: 'О треке',
-              icon: Icons.info_outline_rounded,
-            ),
-            const AppContextMenuItem(
-              value: 'spoof',
-              label: 'Подменить трек',
-              icon: Icons.swap_horiz_rounded,
-            ),
-            AppContextMenuItem(
-              label: 'Скачать',
-              icon: Icons.download_rounded,
-              subItems: () => [
-                const AppContextMenuItem(
-                  value: 'download_cache',
-                  label: 'В кэш приложения',
-                  icon: Icons.offline_bolt_rounded,
-                ),
-                const AppContextMenuItem(
-                  value: 'download_files',
-                  label: 'В отдельный файл',
-                  icon: Icons.file_download_rounded,
-                ),
-              ],
-            ),
-            if (visibleSignal(
-              context,
-              downloadedTracksSignal,
-            ).contains(trackId))
-              const AppContextMenuItem(
-                value: 'delete_downloaded',
-                label: 'Удалить из загрузок',
-                icon: Icons.remove_circle_outline_rounded,
-              ),
-          ],
-          child: IconButton(
-            icon: Icon(
-              Icons.more_horiz_rounded,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-              semanticLabel: 'Действия',
-            ),
-            onPressed: null,
-          ),
-        );
-      },
     );
   }
 }

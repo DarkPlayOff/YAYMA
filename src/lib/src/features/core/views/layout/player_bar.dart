@@ -12,11 +12,11 @@ import 'package:yayma/src/features/core/views/widgets/hover_scale.dart';
 import 'package:yayma/src/features/core/views/widgets/morphing_play_button.dart';
 import 'package:yayma/src/features/core/views/widgets/quality_selector.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
+import 'package:yayma/src/features/core/views/widgets/track_context_actions.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/playback/views/queue_panel.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
-import 'package:yayma/src/features/rooms/views/room_sheet.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
 class PlayerBar extends StatelessWidget {
@@ -236,6 +236,34 @@ class _TrackInfoState extends State<_TrackInfo> {
                         ),
                       ),
                       SpoofBadge(isSpoofed: meta.isSpoofed, size: 17),
+                      if (meta.id != null) ...[
+                        const SizedBox(width: 6),
+                        IconButton(
+                          icon: const Icon(
+                            Icons.more_vert_rounded,
+                            semanticLabel: 'Действия',
+                          ),
+                          iconSize: 20,
+                          color: cs.onSurfaceVariant,
+                          // Square-rounded hover backdrop, like the
+                          // neighbouring player buttons (theme radius 14).
+                          style: IconButton.styleFrom(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          onPressed: () => unawaited(
+                            TrackContextActions(
+                              trackId: meta.id!,
+                              title: meta.title,
+                              version: meta.version,
+                              artists: meta.artists,
+                              albumId: meta.albumId,
+                              coverUrl: meta.coverUrl,
+                            ).showSheet(context),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                   ArtistNamesWidget(artists: meta.artists, maxLines: 1),
@@ -267,7 +295,6 @@ class _PlayerControls extends StatelessWidget {
         final onSurfaceVariant = Theme.of(context).colorScheme.onSurfaceVariant;
         // The rotor session owns the wave queue: shuffle/repeat are disabled.
         final isWaveActive = isWaveActiveSignal();
-        final inRoom = roomActiveSignal();
         final roomLocked = !roomCanControlSignal();
 
         var repeatIcon = Icons.repeat;
@@ -363,15 +390,6 @@ class _PlayerControls extends StatelessWidget {
                         onPressed: isWaveActive
                             ? null
                             : PlaybackController.toggleRepeat,
-                      ),
-                      IconButton(
-                        icon: Icon(
-                          Icons.people_alt_rounded,
-                          size: 20,
-                          color: inRoom ? accentColor : onSurfaceVariant,
-                          semanticLabel: 'Комната',
-                        ),
-                        onPressed: () => unawaited(showRoomSheet(context)),
                       ),
                       IconButton(
                         icon: Icon(

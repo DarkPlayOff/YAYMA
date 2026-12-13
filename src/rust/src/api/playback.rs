@@ -99,16 +99,6 @@ pub async fn set_transient_volume_gain(ctx: &AppContext, gain: u8) {
         .await;
 }
 
-/// Inserts the track right after the current one ("play next").
-/// No-ops when the track cannot be fetched.
-pub async fn queue_add_next(ctx: &AppContext, track_id: String) {
-    if let Ok(tracks) = ctx.core.api.fetch_tracks(vec![track_id]).await
-        && let Some(track) = tracks.into_iter().next()
-    {
-        let _ = ctx.audio.tx.send(AudioMessage::PlayTrackNext(track)).await;
-    }
-}
-
 /// Appends the track to the end of the queue ("add to queue").
 /// In a wave context the insertion lands right after the visible window,
 /// ahead of the rotor tail. No-ops when the track cannot be fetched.

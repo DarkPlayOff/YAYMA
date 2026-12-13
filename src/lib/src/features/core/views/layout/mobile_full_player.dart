@@ -24,7 +24,6 @@ import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/playback/views/queue_panel.dart';
 import 'package:yayma/src/features/playback/views/wave_view.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
-import 'package:yayma/src/features/rooms/views/room_sheet.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
 final FlutterSignal<bool> mobileFullPlayerOpenSignal = signal(false);
@@ -437,10 +436,7 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
             // and reacting to it would flicker the button and shrink the
             // cover mid-transition.
             final isPlaying = stablePlayingSignal();
-            final navState = currentNavStateSignal.value;
             final surface = MiniPlateSurface(
-              lyricsStyle:
-                  navState.section == AppSection.home && showLyricsSignal.value,
               colorScheme: Theme.of(context).colorScheme,
             );
             // The neighbours of the playing track, kept mounted (invisible)
@@ -553,8 +549,9 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
       coverT,
     )!;
 
-    // The panel background fades in over this window of the progress, and
-    // the mini plate look fades out over the same one.
+    // The panel gradient fades in over this window of the progress, over
+    // the opaque mini plate layer below it, so the composited background
+    // stays fully opaque for the whole morph.
     const panelFadeWindow = 0.28;
     final panelOpacity = const Interval(
       0,
@@ -576,10 +573,42 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
     );
     final bottomColor = Color.lerp(baseColor, Colors.black, 0.5)!;
 
-    final miniAlpha = surface.alpha;
     final miniColor = surface.color;
+    // The mini plate's layers leave in order, not together. The progress
+    // bar goes first and is fully gone before the growing cover's bottom
+    // edge sweeps across the strip it sits in, so the cover never slides
+    // underneath (or over) a live progress line; on close the same window
+    // plays backwards and the bar only returns once the cover has shrunk
+    // clear of the strip. The deadline is geometric: the progress at which
+    // the cover's bottom edge has risen a margin above the strip (its top
+    // in screen coords is the plate's bottom minus its 16px height).
+    // `metrics.coverRect` is the unscaled open rect, so a paused-state
+    // cover scale does not move the interval mid-flight.
+    final progressTop = plateRect.bottom - 16;
+    final coverTravel = closedCoverRect.bottom - metrics.coverRect.bottom;
+    final progressGoneBy = coverTravel > 0
+        ? ((closedCoverRect.bottom - (progressTop - 40)) / coverTravel).clamp(
+            0.08,
+            0.22,
+          )
+        : 0.12;
+    final miniProgressOpacity =
+        1 -
+        Interval(
+          0,
+          progressGoneBy,
+          curve: Curves.easeInOutCubic,
+        ).transform(panelT);
+    // Title and button follow over a wider window than before: the cover
+    // sweeps over the title's left edge as it expands and centres, so the
+    // title must already be on its way out when that starts.
     final miniContentOpacity =
-        1 - const Interval(0.16, 0.4, curve: Curves.easeOut).transform(panelT);
+        1 -
+        const Interval(
+          0.1,
+          0.38,
+          curve: Curves.easeInOutCubic,
+        ).transform(panelT);
     final miniBottom = panelRect.bottom - plateRect.bottom;
 
     return Stack(
@@ -596,16 +625,15 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
             panelT: panelT,
             child: Stack(
               children: [
+                // Opaque underlayer: the gradient above fades in over it,
+                // so the panel background never becomes translucent.
                 if (panelOpacity < 1)
                   Positioned.fill(
-                    child: Opacity(
-                      opacity: 1 - panelOpacity,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: miniColor.withValues(alpha: miniAlpha),
-                          borderRadius: BorderRadius.circular(panelRadius),
-                          border: Border.all(color: surface.borderColor),
-                        ),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: miniColor,
+                        borderRadius: BorderRadius.circular(panelRadius),
+                        border: Border.all(color: surface.borderColor),
                       ),
                     ),
                   ),
@@ -719,15 +747,20 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
                     },
                   ),
                 ],
-                if (miniContentOpacity > 0)
+                if (miniProgressOpacity > 0)
                   Positioned(
                     left: MiniPlateLayout.sideInset,
                     width: MiniPlateLayout.progressWidth(plateContentWidth),
                     bottom: miniBottom,
                     height: 16,
                     child: Opacity(
-                      opacity: miniContentOpacity,
-                      child: const MiniProgressSlider(),
+                      opacity: miniProgressOpacity,
+                      // Sliding down as it fades (and back up on close)
+                      // makes the early exit read as motion, not a pop.
+                      child: Transform.translate(
+                        offset: Offset(0, (1 - miniProgressOpacity) * 6),
+                        child: const MiniProgressSlider(),
+                      ),
                     ),
                   ),
               ],
@@ -992,10 +1025,23 @@ class _CoverClearReveal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The fade starts only once the cover's bottom edge has cleared
+    // [sectionTop], so the edge never sweeps across visible content:
+    // a title or line emerging from under the cover reads as the cover
+    // running over it. On close the same window plays backwards, so the
+    // content is gone before the cover sweeps back over it. Callers pass
+    // the first visible pixel row (glyph/slider top, inset inside its
+    // section), so for sections just below the resting cover -- the
+    // title -- the remaining window is short; the upward drift in the
+    // builder below is what keeps that short fade from popping. The
+    // easeOut shape keeps the content near-opaque for most of that short
+    // window, so on close it stays readable until shortly before the
+    // cover arrives instead of fading away from the very start of the
+    // gesture; the cost is a quicker exit at the end of the window.
     final travel = coverEnd - coverStart;
     final rawStart = travel == 0 ? 1.0 : (sectionTop - coverStart) / travel;
-    final start = rawStart.clamp(0.0, 0.96);
-    final end = (start + 0.15).clamp(0.0, 1.0);
+    const end = 1.0;
+    final start = rawStart.clamp(0.0, end - 0.06);
 
     return AnimatedBuilder(
       animation: animation,
@@ -1115,10 +1161,15 @@ class _FullPlayerContent extends StatelessWidget {
                                       animation: animation,
                                       coverStart: coverStart,
                                       coverEnd: coverEnd,
+                                      // +12: the title glyphs sit ~14-17px
+                                      // below the section top (centred
+                                      // column), so the fade waits until
+                                      // the cover's edge is past them.
                                       sectionTop:
                                           padding.top +
                                           metrics.headerHeight +
-                                          metrics.coverSpace,
+                                          metrics.coverSpace +
+                                          12,
                                       offset: 16,
                                       child: _ContentColumn(
                                         width: metrics.sectionWidth,
@@ -1173,13 +1224,25 @@ class _FullPlayerContent extends StatelessWidget {
                         ],
                       ),
                     ),
-                    _Reveal(
+                    // The progress line's fade starts only once the
+                    // cover's bottom edge has cleared the slider,
+                    // so the edge never cuts across the line. The old fixed
+                    // window (0.36-0.78) started long before that crossing
+                    // (~0.7), and a thin line emerging from under the cover
+                    // reads as the cover running over the bar. On close the
+                    // same window plays backwards: the bar is gone before
+                    // the cover sweeps back over it. The +12 is where the
+                    // slider sits inside its centred 68px section.
+                    _CoverClearReveal(
                       animation: animation,
-                      interval: const Interval(
-                        0.36,
-                        0.78,
-                        curve: Curves.easeOutCubic,
-                      ),
+                      coverStart: coverStart,
+                      coverEnd: coverEnd,
+                      sectionTop:
+                          padding.top +
+                          metrics.headerHeight +
+                          metrics.coverSpace +
+                          metrics.infoHeight +
+                          12,
                       offset: 14,
                       child: SizedBox(
                         height: metrics.progressHeight,
@@ -1736,14 +1799,6 @@ class _FullPlayerActions extends StatelessWidget {
               onPressed: isWaveActive ? null : PlaybackController.toggleShuffle,
             ),
             _FullPlayerWaveButton(accent: accent),
-            IconButton(
-              iconSize: 24,
-              icon: Icon(
-                Icons.people_alt_rounded,
-                color: roomActiveSignal() ? accent : onSurfaceVariant,
-              ),
-              onPressed: () => unawaited(showRoomSheet(context)),
-            ),
             IconButton(
               iconSize: 24,
               icon: Icon(Icons.queue_music_rounded, color: onSurfaceVariant),

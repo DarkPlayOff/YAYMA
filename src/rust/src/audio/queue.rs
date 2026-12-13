@@ -866,16 +866,6 @@ impl QueueManager {
         self.insert_into_queue(track, insert_at);
     }
 
-    /// "Play next": inserts right after the current track, in wave contexts too.
-    pub fn play_next(&mut self, track: Track) {
-        let insert_at = if self.signals.queue().is_empty() {
-            0
-        } else {
-            self.signals.index() + 1
-        };
-        self.insert_into_queue(track, insert_at);
-    }
-
     pub fn remove_track(&mut self, index: usize) {
         let mut queue = self.signals.queue();
         if index >= queue.len() {
@@ -1619,7 +1609,8 @@ mod tests {
         let mut q = manager().await;
         q.load(PlaybackContext::Standalone, standalone(3), 1).await;
         q.toggle_shuffle();
-        q.play_next(test_track("next"));
+        let insert_at = q.signals.index() + 1;
+        q.insert_into_queue(test_track("next"), insert_at);
         // Remove an upcoming row (whatever track holds visible slot 2).
         let removed_id = q.signals.queue()[2].id.clone();
         q.remove_track(2);
@@ -1773,11 +1764,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["t4", "t5", "t6"]
         );
-
-        // "Play next" still inserts at current + 1.
-        q.play_next(test_track("next"));
-        let ids: Vec<String> = q.signals.queue().iter().map(|t| t.id.clone()).collect();
-        assert_eq!(ids, vec!["t0", "next", "t1", "t2", "t3", "pinned"]);
     }
 
     #[tokio::test]
