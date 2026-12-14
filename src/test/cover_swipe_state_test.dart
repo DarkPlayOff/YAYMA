@@ -7,8 +7,8 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:yayma/src/features/core/views/layout/mobile_cover_swipe.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
+import 'package:yayma/src/features/shell/views/layout/mobile_cover_swipe.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
 const _travel = 300.0;

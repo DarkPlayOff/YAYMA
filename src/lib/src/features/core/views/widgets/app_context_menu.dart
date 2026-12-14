@@ -1,9 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
-import 'package:yayma/src/features/core/views/widgets/track_context_sheet.dart';
+import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 
 class AppContextMenuItem<T> {
   final T? value;
@@ -200,7 +201,7 @@ class _AppContextMenuState<T> extends State<AppContextMenu<T>> {
         child: InkWell(
           onTap: () async {
             widget.onOpen?.call();
-            await showAppActionSheet<T>(
+            await _showAppActionSheet<T>(
               context,
               actions: widget.items,
               onSelected: widget.onSelected,
@@ -352,6 +353,106 @@ class _AppContextMenuState<T> extends State<AppContextMenu<T>> {
           color: item.color ?? Theme.of(context).colorScheme.onSurface,
           fontSize: 14,
         ),
+      ),
+    );
+  }
+}
+// Android action sheet for context menu items, kept here so the generic menu
+// has no dependency on any feature module.
+Future<void> _showAppActionSheet<T>(
+  BuildContext context, {
+  required List<AppContextMenuItem<T>> actions,
+  required void Function(T value) onSelected,
+}) {
+  return showAppBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetContext) => SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final action in actions)
+              _AppActionSheetTile<T>(action, context, onSelected),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _AppActionSheetTile<T> extends StatelessWidget {
+  final AppContextMenuItem<T> action;
+  final BuildContext outerContext;
+  final void Function(T value) onSelected;
+
+  const _AppActionSheetTile(this.action, this.outerContext, this.onSelected);
+
+  void _run(BuildContext context) {
+    if (action.subItems != null) {
+      action.onSubSheetOpen?.call();
+      Navigator.of(context).pop();
+      unawaited(
+        _showAppActionSheet<T>(
+          outerContext,
+          actions: action.subItems!(),
+          onSelected: onSelected,
+        ),
+      );
+      return;
+    }
+    final value = action.value;
+    if (value == null) return;
+    if (!action.keepOpen) Navigator.of(context).pop();
+    onSelected(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (action.isSeparator) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+        child: Divider(
+          height: 1,
+          color: scheme.onSurface.withValues(alpha: 0.08),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: ListTile(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+        ),
+        leading: action.leading != null
+            ? SizedBox(
+                width: 48,
+                height: 48,
+                child: Center(child: action.leading),
+              )
+            : Icon(
+                action.icon,
+                size: 22,
+                color: action.color ?? scheme.onSurfaceVariant,
+              ),
+        title: Text(
+          action.label,
+          style: TextStyle(color: action.color ?? scheme.onSurface, fontSize: 18),
+        ),
+        trailing: action.isSelected
+            ? Icon(Icons.check_rounded, size: 22, color: scheme.primary)
+            : action.subItems != null
+            ? Icon(
+                Icons.chevron_right_rounded,
+                size: 22,
+                color: scheme.onSurfaceVariant,
+              )
+            : null,
+        onTap: () => _run(context),
       ),
     );
   }

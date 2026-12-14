@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yayma/src/features/core/views/layout/player_lyrics.dart';
 import 'package:yayma/src/features/playback/providers/lyrics_provider.dart';
+import 'package:yayma/src/features/playback/views/player_lyrics.dart';
 
 void main() {
   test('splits a line and spreads it over the line duration', () {

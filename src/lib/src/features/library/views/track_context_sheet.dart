@@ -9,11 +9,11 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/theme/app_theme.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
-import 'package:yayma/src/features/core/theme/cover_palette.dart';
 import 'package:yayma/src/features/core/views/widgets/app_context_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
+import 'package:yayma/src/features/playback/theme/cover_palette.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
 /// Header data of the track context menu.
@@ -335,20 +335,6 @@ Future<void> showTrackSubActionSheet<T>(
         ),
       ),
     ),
-  );
-}
-
-/// Plain action sheet, no header. Used by [AppContextMenu] on Android in
-/// place of the desktop popup menu.
-Future<void> showAppActionSheet<T>(
-  BuildContext context, {
-  required List<AppContextMenuItem<T>> actions,
-  required void Function(T value) onSelected,
-}) {
-  return showTrackSubActionSheet<T>(
-    context,
-    actionsBuilder: () => actions,
-    onSelected: onSelected,
   );
 }
 

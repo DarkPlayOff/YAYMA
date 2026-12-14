@@ -8,8 +8,8 @@ import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
-import 'package:yayma/src/features/core/views/widgets/track_tile.dart';
-import 'package:yayma/src/features/history/providers/history_provider.dart';
+import 'package:yayma/src/features/library/providers/history_provider.dart';
+import 'package:yayma/src/features/library/views/track_tile.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/rust/api/models.dart';
 

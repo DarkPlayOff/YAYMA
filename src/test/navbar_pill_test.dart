@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:yayma/src/features/core/views/layout/navigation_bar.dart';
+import 'package:yayma/src/features/shell/views/layout/navigation_bar.dart';
 
 /// Width the label occupies inside its item: 0 while it is hidden, the full
 /// text width once the item is selected.

@@ -1,6 +1,7 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/services/debouncer.dart';
+import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/rust/api/models.dart' as rust;
 
@@ -117,7 +118,7 @@ class YaymaAudioHandler extends BaseAudioHandler {
     if (trackId == null) return;
 
     if (name == 'like') {
-      await PlaybackController.toggleLike(trackId: trackId);
+      await toggleLikeAction(trackId: trackId);
     } else if (name == 'dislike') {
       await PlaybackController.toggleDislike(trackId: trackId);
     }

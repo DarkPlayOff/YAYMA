@@ -10,15 +10,15 @@ import 'package:yayma/src/features/core/services/app_error.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/core/views/widgets/app_context_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
-import 'package:yayma/src/features/core/views/widgets/audio_quality_sheet.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/download_menu.dart';
-import 'package:yayma/src/features/core/views/widgets/lyrics_view.dart';
-import 'package:yayma/src/features/core/views/widgets/track_context_sheet.dart';
 import 'package:yayma/src/features/core/views/widgets/track_details_dialog.dart';
 import 'package:yayma/src/features/core/views/widgets/track_spoof_dialog.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
+import 'package:yayma/src/features/library/views/track_context_sheet.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
+import 'package:yayma/src/features/playback/views/audio_quality_sheet.dart';
+import 'package:yayma/src/features/playback/views/lyrics_view.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/features/rooms/views/room_sheet.dart';
 import 'package:yayma/src/rust/api/content.dart' as rust;
@@ -263,7 +263,7 @@ class TrackContextActions {
       case 'room_queue':
         await addTrackIdToRoomQueue(trackId);
       case 'like':
-        await PlaybackController.toggleLike(trackId: trackId);
+        await toggleLikeAction(trackId: trackId);
       case 'dislike':
         await PlaybackController.toggleDislike(trackId: trackId);
         // The disliked list is a snapshot, not a stream: refresh it so the

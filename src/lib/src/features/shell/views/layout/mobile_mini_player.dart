@@ -7,11 +7,11 @@ import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
-import 'package:yayma/src/features/core/views/layout/mobile_full_player.dart';
-import 'package:yayma/src/features/core/views/layout/mobile_plate.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
+import 'package:yayma/src/features/shell/views/layout/mobile_full_player.dart';
+import 'package:yayma/src/features/shell/views/layout/mobile_plate.dart';
 
 class MobileMiniPlayer extends StatefulWidget {
   const MobileMiniPlayer({super.key});

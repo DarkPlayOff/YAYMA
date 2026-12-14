@@ -10,10 +10,6 @@ import 'package:yayma/src/features/album/views/album_view.dart';
 import 'package:yayma/src/features/artist/views/artist_view.dart';
 import 'package:yayma/src/features/auth/views/yandex_id_view.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
-import 'package:yayma/src/features/core/views/layout/background.dart';
-import 'package:yayma/src/features/core/views/layout/mobile_full_player.dart';
-import 'package:yayma/src/features/core/views/layout/navigation_bar.dart';
-import 'package:yayma/src/features/core/views/layout/player_bar.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_slide.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
@@ -24,6 +20,10 @@ import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/rooms/views/queue_request_banner.dart';
 import 'package:yayma/src/features/search/views/search_view.dart';
 import 'package:yayma/src/features/settings/views/settings_view.dart';
+import 'package:yayma/src/features/shell/views/layout/background.dart';
+import 'package:yayma/src/features/shell/views/layout/mobile_full_player.dart';
+import 'package:yayma/src/features/shell/views/layout/navigation_bar.dart';
+import 'package:yayma/src/features/shell/views/layout/player_bar.dart';
 
 class AppLayout extends StatefulWidget {
   const AppLayout({super.key});

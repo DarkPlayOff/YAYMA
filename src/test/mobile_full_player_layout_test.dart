@@ -1,9 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:yayma/src/features/core/views/layout/mobile_full_player.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
+import 'package:yayma/src/features/playback/views/player_sliders.dart';
+import 'package:yayma/src/features/shell/views/layout/mobile_full_player.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
 const _track = SimpleTrackDto(

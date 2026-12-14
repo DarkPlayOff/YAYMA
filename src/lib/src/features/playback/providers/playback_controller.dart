@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
-import 'package:yayma/src/features/core/utils/track_ids.dart';
-import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/rust/api/audio_fx.dart' as rust;
@@ -238,32 +236,6 @@ class PlaybackController {
   static Future<void> setShuffle({required bool enabled}) =>
       runRustAction((ctx) => rust.setShuffle(ctx: ctx, enabled: enabled));
   static Future<void> stop() => runRustAction((ctx) => rust.stop(ctx: ctx));
-  static Future<bool> toggleLike({required String trackId}) async {
-    // Optimistic list update (instant); the Rust stream reconciles after.
-    // Unlike works by id; insertion needs the DTO: the playhead neighbourhood
-    // first, then the liked cache (re-like). A fresh like of a track outside
-    // that neighbourhood skips the optimistic insert — the confirmed update
-    // still lands via the liked-tracks stream.
-    final baseId = baseTrackId(trackId);
-    SimpleTrackDto? dto;
-    for (final t in queueTracksSignal.value) {
-      if (baseTrackId(t.id) == baseId) {
-        dto = t;
-        break;
-      }
-    }
-    dto ??= findLikedDto(baseId);
-    final applied = applyLikeOptimistic(trackId: trackId, track: dto);
-    final confirmed = await runRustAction(
-      (ctx) => rust.toggleLike(ctx: ctx, trackId: trackId),
-    );
-    // Rust rolled its state back; undo the optimistic list edit as well so
-    // both sides show the same (server) truth.
-    if (!confirmed) {
-      applyLikeOptimistic(trackId: trackId, track: dto, liked: !applied);
-    }
-    return confirmed;
-  }
 
   static Future<void> toggleDislike({required String trackId}) =>
       runRustAction((ctx) => rust.toggleDislike(ctx: ctx, trackId: trackId));

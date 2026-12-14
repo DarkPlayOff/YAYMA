@@ -11,19 +11,21 @@ import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
-import 'package:yayma/src/features/core/views/layout/mobile_cover_swipe.dart';
-import 'package:yayma/src/features/core/views/layout/mobile_plate.dart';
-import 'package:yayma/src/features/core/views/layout/player_lyrics.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/morphing_play_button.dart';
 import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
-import 'package:yayma/src/features/core/views/widgets/track_context_actions.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
+import 'package:yayma/src/features/library/providers/library_provider.dart';
+import 'package:yayma/src/features/library/views/track_context_actions.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
+import 'package:yayma/src/features/playback/views/player_lyrics.dart';
+import 'package:yayma/src/features/playback/views/player_sliders.dart';
 import 'package:yayma/src/features/playback/views/queue_panel.dart';
 import 'package:yayma/src/features/playback/views/wave_view.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
+import 'package:yayma/src/features/shell/views/layout/mobile_cover_swipe.dart';
+import 'package:yayma/src/features/shell/views/layout/mobile_plate.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
 final FlutterSignal<bool> mobileFullPlayerOpenSignal = signal(false);
@@ -1750,7 +1752,7 @@ class _FullPlayerControls extends StatelessWidget {
                   likedColor: accent,
                   onTap: trackId != null
                       ? () => unawaited(
-                          PlaybackController.toggleLike(trackId: trackId),
+                          toggleLikeAction(trackId: trackId),
                         )
                       : null,
                 ),

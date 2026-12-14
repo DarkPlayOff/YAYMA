@@ -2,8 +2,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:yayma/src/features/core/views/widgets/track_tile.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
+import 'package:yayma/src/features/library/views/track_tile.dart';
 
 /// Rows live in M3E segmented lists (albums, liked tracks, search, history).
 /// Opening the menu used to focus the segmented item, which recreates its

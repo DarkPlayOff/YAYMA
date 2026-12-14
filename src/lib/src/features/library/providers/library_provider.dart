@@ -2,14 +2,18 @@ import 'dart:async';
 
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/app/session.dart';
+import 'package:yayma/src/features/core/providers/download_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/debouncer.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/core/utils/track_ids.dart';
+import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/rust/api/content.dart';
 import 'package:yayma/src/rust/api/library.dart';
 import 'package:yayma/src/rust/api/models.dart';
 import 'package:yayma/src/rust/app/context.dart';
+
+export 'package:yayma/src/features/core/providers/download_provider.dart';
 
 final FlutterSignal<List<SimpleTrackDto>> likedTracksSignal =
     signal<List<SimpleTrackDto>>([]);
@@ -31,12 +35,6 @@ final FlutterSignal<int> likedTracksLoadedSignal = signal<int>(0);
 
 /// Last known full liked-tracks count (0 = unknown yet). Shown as "N / M".
 final FlutterSignal<int> likedTracksExpectedSignal = signal<int>(0);
-final FlutterSignal<Set<String>> downloadedTracksSignal = signal<Set<String>>(
-  {},
-);
-final FlutterSignal<Set<String>> downloadingTracksSignal = signal<Set<String>>(
-  {},
-);
 
 /// Cache of track membership in playlists: trackId -> set of kind.
 /// Populated on demand (track context menus).
@@ -149,13 +147,6 @@ Future<void> disposeLibrary() async {
   // belonging to another account's playlists with the same kind.
   trackPlaylistMembershipSignal.value = {};
   _membershipFetching.clear();
-}
-
-Future<void> refreshDownloadedTracks() async {
-  final ids = await runRustFetch((ctx) => getDownloadedTrackIds(ctx: ctx));
-  if (ids != null) {
-    downloadedTracksSignal.value = ids.toSet();
-  }
 }
 
 Future<void> refreshPlaylists() async {
@@ -388,6 +379,34 @@ bool applyLikeOptimistic({
     ];
   }
   return true;
+}
+
+/// Toggles the current track's like, with an optimistic update of the visible
+/// liked list; the Rust stream reconciles after.
+Future<bool> toggleLikeAction({required String trackId}) async {
+  // Unlike works by id; insertion needs the DTO: the playhead neighbourhood
+  // first, then the liked cache (re-like). A fresh like of a track outside
+  // that neighbourhood skips the optimistic insert — the confirmed update
+  // still lands via the liked-tracks stream.
+  final baseId = baseTrackId(trackId);
+  SimpleTrackDto? dto;
+  for (final t in queueTracksSignal.value) {
+    if (baseTrackId(t.id) == baseId) {
+      dto = t;
+      break;
+    }
+  }
+  dto ??= findLikedDto(baseId);
+  final applied = applyLikeOptimistic(trackId: trackId, track: dto);
+  final confirmed = await runRustAction(
+    (ctx) => toggleLike(ctx: ctx, trackId: trackId),
+  );
+  // Rust rolled its state back; undo the optimistic list edit as well so
+  // both sides show the same (server) truth.
+  if (!confirmed) {
+    applyLikeOptimistic(trackId: trackId, track: dto, liked: !applied);
+  }
+  return confirmed;
 }
 
 void setLibrarySearchQuery(String query) {

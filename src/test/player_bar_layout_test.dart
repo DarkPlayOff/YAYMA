@@ -1,11 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
-import 'package:yayma/src/features/core/views/layout/mobile_mini_player.dart';
-import 'package:yayma/src/features/core/views/layout/player_bar.dart';
-import 'package:yayma/src/features/core/views/layout/player_lyrics.dart';
 import 'package:yayma/src/features/home/views/home_view.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
+import 'package:yayma/src/features/playback/views/player_lyrics.dart';
+import 'package:yayma/src/features/shell/views/layout/mobile_mini_player.dart';
+import 'package:yayma/src/features/shell/views/layout/player_bar.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
 SimpleTrackDto _track() => const SimpleTrackDto(

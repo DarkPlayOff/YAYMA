@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yayma/src/features/core/views/layout/mobile_cover_swipe.dart';
+import 'package:yayma/src/features/shell/views/layout/mobile_cover_swipe.dart';
 
 void main() {
   test('adjacent moves keep their index direction', () {
