@@ -224,7 +224,7 @@ pub(super) enum Outgoing {
 }
 
 /// Sends a frame from the UI thread. Returns false when no session is live.
-pub(super) fn send_from_ui(msg: &proto::ClientMsg<'_>) -> bool {
+pub(super) fn send_from_ui(msg: &proto::ClientMsg) -> bool {
     let Ok(text) = serde_json::to_string(msg) else {
         return false;
     };

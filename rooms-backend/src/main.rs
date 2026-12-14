@@ -267,7 +267,7 @@ async fn handle_socket(state: Arc<AppState>, socket: WebSocket) {
                     let _ = write_frame(
                         &mut sink,
                         &ServerMsg::Error {
-                            code: error,
+                            code: error.into(),
                             message: message.into(),
                         },
                     )
@@ -286,7 +286,7 @@ async fn handle_socket(state: Arc<AppState>, socket: WebSocket) {
                 let _ = write_frame(
                     &mut sink,
                     &ServerMsg::Error {
-                        code: "bad_hello",
+                        code: "bad_hello".into(),
                         message: "expected hello".into(),
                     },
                 )
@@ -308,75 +308,85 @@ async fn handle_socket(state: Arc<AppState>, socket: WebSocket) {
     // member's outbox holds a pointer to it, so a stuck listener cannot queue
     // 16 private copies of an 8 KB queue frame.
     let (tx, rx) = mpsc::channel::<Arc<str>>(OUTBOX);
-    let joined = {
+    let (outcome, outbound) = {
         let mut registry = state.registry.lock().await;
-        let outcome = if code_in.trim().is_empty() {
-            registry.create(name, avatar_id, tx.clone())
+        if code_in.trim().is_empty() {
+            (registry.create(name, avatar_id, tx.clone()), None)
         } else {
-            Some(registry.join(&code_in, name, avatar_id, tx.clone(), &token))
-        };
-        match outcome {
-            Some(JoinOutcome::Joined {
-                code,
-                conn,
-                role,
-                host_token,
-                members,
-                state,
-                queue,
-                requests,
-                server_ms,
-                closed,
-            }) => Some((
-                code, conn, role, host_token, members, state, queue, requests, server_ms, closed,
-            )),
-            Some(JoinOutcome::NotFound) => {
-                let _ = write_frame(
-                    &mut sink,
-                    &ServerMsg::Closed {
-                        reason: "not_found",
-                    },
-                )
-                .await;
-                None
-            }
-            Some(JoinOutcome::Full) => {
-                state.rejects.full.fetch_add(1, Ordering::Relaxed);
-                let _ = write_frame(
-                    &mut sink,
-                    &ServerMsg::Error {
-                        code: "room_full",
-                        message: "room is full".into(),
-                    },
-                )
-                .await;
-                None
-            }
-            Some(JoinOutcome::Busy) => {
-                state.rejects.busy.fetch_add(1, Ordering::Relaxed);
-                let _ = write_frame(
-                    &mut sink,
-                    &ServerMsg::Error {
-                        code: "server_busy",
-                        message: "server is at capacity, try later".into(),
-                    },
-                )
-                .await;
-                let _ = sink.close().await;
-                None
-            }
-            None => {
-                state.rejects.exhausted.fetch_add(1, Ordering::Relaxed);
-                let _ = write_frame(
-                    &mut sink,
-                    &ServerMsg::Error {
-                        code: "rooms_exhausted",
-                        message: "too many rooms, try later".into(),
-                    },
-                )
-                .await;
-                None
-            }
+            let (outcome, out) = registry.join_deferred(
+                &code_in,
+                name,
+                avatar_id,
+                tx.clone(),
+                &token,
+            );
+            (Some(outcome), Some(out))
+        }
+    };
+    if let Some(out) = outbound {
+        out.deliver();
+    }
+    let joined = match outcome {
+        Some(JoinOutcome::Joined {
+            code,
+            conn,
+            role,
+            host_token,
+            members,
+            state,
+            queue,
+            requests,
+            server_ms,
+            closed,
+        }) => Some((
+            code, conn, role, host_token, members, state, queue, requests, server_ms, closed,
+        )),
+        Some(JoinOutcome::NotFound) => {
+            let _ = write_frame(
+                &mut sink,
+                &ServerMsg::Closed {
+                    reason: "not_found".into(),
+                },
+            )
+            .await;
+            None
+        }
+        Some(JoinOutcome::Full) => {
+            state.rejects.full.fetch_add(1, Ordering::Relaxed);
+            let _ = write_frame(
+                &mut sink,
+                &ServerMsg::Error {
+                    code: "room_full".into(),
+                    message: "room is full".into(),
+                },
+            )
+            .await;
+            None
+        }
+        Some(JoinOutcome::Busy) => {
+            state.rejects.busy.fetch_add(1, Ordering::Relaxed);
+            let _ = write_frame(
+                &mut sink,
+                &ServerMsg::Error {
+                    code: "server_busy".into(),
+                    message: "server is at capacity, try later".into(),
+                },
+            )
+            .await;
+            let _ = sink.close().await;
+            None
+        }
+        None => {
+            state.rejects.exhausted.fetch_add(1, Ordering::Relaxed);
+            let _ = write_frame(
+                &mut sink,
+                &ServerMsg::Error {
+                    code: "rooms_exhausted".into(),
+                    message: "too many rooms, try later".into(),
+                },
+            )
+            .await;
+            None
         }
     };
     let Some((code, conn, role, host_token, members, snapshot, queue, requests, server_ms, closed)) =
@@ -457,16 +467,17 @@ async fn handle_socket(state: Arc<AppState>, socket: WebSocket) {
                             warn!(conn, "client exceeded the control budget");
                             break;
                         }
-                        let accepted = {
+                        let (accepted, out) = {
                             let mut registry = state.registry.lock().await;
-                            registry.control(&code, conn, track)
+                            registry.control_deferred(&code, conn, track)
                         };
+                        out.deliver();
                         if !accepted && !not_host_notified {
                             not_host_notified = true;
                             if !send_frame(
                                 &tx,
                                 &ServerMsg::Error {
-                                    code: "not_host",
+                                    code: "not_host".into(),
                                     message: "only the host controls playback".into(),
                                 },
                             ) {
@@ -475,16 +486,17 @@ async fn handle_socket(state: Arc<AppState>, socket: WebSocket) {
                         }
                     }
                     Ok(ClientMsg::Queue { queue: next }) => {
-                        let accepted = {
+                        let (accepted, out) = {
                             let mut registry = state.registry.lock().await;
-                            registry.publish_queue(&code, conn, next)
+                            registry.publish_queue_deferred(&code, conn, next)
                         };
+                        out.deliver();
                         if !accepted && !not_host_notified {
                             not_host_notified = true;
                             if !send_frame(
                                 &tx,
                                 &ServerMsg::Error {
-                                    code: "not_host",
+                                    code: "not_host".into(),
                                     message: "only the host changes the queue".into(),
                                 },
                             ) {
@@ -501,7 +513,7 @@ async fn handle_socket(state: Arc<AppState>, socket: WebSocket) {
                             && !send_frame(
                                 &tx,
                                 &ServerMsg::Error {
-                                    code: reason,
+                                    code: reason.into(),
                                     message: "queue edit refused".into(),
                                 },
                             )
@@ -530,16 +542,18 @@ async fn handle_socket(state: Arc<AppState>, socket: WebSocket) {
                             break;
                         }
                         if let Some(rtt_ms) = rtt_ms {
-                            state
+                            let out = state
                                 .registry
                                 .lock()
                                 .await
-                                .record_latency(&code, conn, rtt_ms);
+                                .record_latency_deferred(&code, conn, rtt_ms);
+                            out.deliver();
                         }
                     }
                     Ok(ClientMsg::Close) => {
                         if host {
-                            state.registry.lock().await.close(&code, conn);
+                            let out = state.registry.lock().await.close_deferred(&code, conn);
+                            out.deliver();
                         }
                         break;
                     }
@@ -547,7 +561,7 @@ async fn handle_socket(state: Arc<AppState>, socket: WebSocket) {
                         if !send_frame(
                             &tx,
                             &ServerMsg::Error {
-                                code: "bad_message",
+                                code: "bad_message".into(),
                                 message: "unexpected frame".into(),
                             },
                         ) {
@@ -579,7 +593,8 @@ async fn handle_socket(state: Arc<AppState>, socket: WebSocket) {
 }
 
 async fn leave(state: &AppState, code: &str, conn: u64) {
-    state.registry.lock().await.leave(code, conn);
+    let out = state.registry.lock().await.leave_deferred(code, conn);
+    out.deliver();
 }
 
 /// Queues a frame on the connection's outbox. `false` means the client stopped
@@ -612,7 +627,8 @@ async fn flush_loop(state: Arc<AppState>) {
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     loop {
         tick.tick().await;
-        state.registry.lock().await.flush_pending();
+        let out = state.registry.lock().await.flush_pending_deferred();
+        out.deliver();
     }
 }
 
@@ -632,7 +648,8 @@ async fn cleanup_loop(state: Arc<AppState>) {
     let mut tick = tokio::time::interval(Duration::from_secs(30));
     loop {
         tick.tick().await;
-        state.registry.lock().await.cleanup();
+        let out = state.registry.lock().await.cleanup_deferred();
+        out.deliver();
     }
 }
 

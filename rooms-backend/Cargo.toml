@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "yayma-room-server"
 version = "0.1.0"
 edition = "2024"
@@ -24,6 +24,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
   "fmt",
   "ansi",
 ] }
+yayma-rooms-protocol = { path = "../rooms-protocol" }
 
 [dev-dependencies]
 tokio-tungstenite = { version = "0.29", default-features = false, features = [

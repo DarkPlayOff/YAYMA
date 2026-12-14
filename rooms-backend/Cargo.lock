@@ -820,6 +820,14 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
+ "yayma-rooms-protocol",
+]
+
+[[package]]
+name = "yayma-rooms-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

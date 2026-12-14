@@ -267,11 +267,10 @@ enum Role {
 }
 
 impl Role {
-    fn parse(role: &str) -> Self {
+    fn from_proto(role: proto::Role) -> Self {
         match role {
-            "host" => Self::Host,
-            "listener" => Self::Listener,
-            _ => Self::Unjoined,
+            proto::Role::Host => Self::Host,
+            proto::Role::Listener => Self::Listener,
         }
     }
 
@@ -309,7 +308,7 @@ struct Ping {
 
 impl Ping {
     /// Starts the next probe.
-    fn start(&mut self) -> proto::ClientMsg<'static> {
+    fn start(&mut self) -> proto::ClientMsg {
         self.n += 1;
         self.in_flight = Some((self.n, Instant::now()));
         proto::ClientMsg::Ping {
@@ -398,13 +397,13 @@ impl<'a> Conn<'a> {
     }
 
     /// The first frame: who this device is, and which room it wants.
-    fn hello(&self) -> proto::ClientMsg<'_> {
+    fn hello(&self) -> proto::ClientMsg {
         proto::ClientMsg::Hello {
             v: proto::PROTOCOL_VERSION,
-            code: self.code,
-            name: self.name,
-            host_token: self.host_token.as_deref().unwrap_or(""),
-            avatar_id: self.avatar_id,
+            code: self.code.clone(),
+            name: self.name.to_string(),
+            host_token: self.host_token.clone().unwrap_or_default(),
+            avatar_id: self.avatar_id.to_string(),
         }
     }
 
@@ -415,7 +414,7 @@ impl<'a> Conn<'a> {
         }
     }
 
-    async fn send(&self, ws: &mut Ws, message: &proto::ClientMsg<'_>) -> Step {
+    async fn send(&self, ws: &mut Ws, message: &proto::ClientMsg) -> Step {
         let Ok(text) = serde_json::to_string(message) else {
             return Err(self.dropped());
         };
@@ -510,7 +509,7 @@ impl<'a> Conn<'a> {
         &mut self,
         ws: &mut Ws,
         code: String,
-        role: String,
+        role: proto::Role,
         host_token: Option<String>,
         members: Vec<proto::Member>,
         state: Option<proto::Snapshot>,
@@ -520,13 +519,7 @@ impl<'a> Conn<'a> {
         server_ms: i64,
     ) -> Step {
         *self.code = code.clone();
-        self.role = Role::parse(&role);
-        if !self.role.joined() {
-            // Unknown role (protocol mismatch): fail the join instead of
-            // acking success into a session that can neither publish nor
-            // follow nor ping.
-            return Err(self.refused(format!("Неизвестная роль в комнате: {role}")));
-        }
+        self.role = Role::from_proto(role);
         self.self_id = self_id;
         if host_token.is_some() {
             *self.host_token = host_token;
@@ -538,14 +531,14 @@ impl<'a> Conn<'a> {
         let members: Vec<RoomMemberDto> = members.iter().map(Into::into).collect();
         tracing::info!(
             code = %code,
-            role = %role,
+            role = self.role.name(),
             self_id,
             members = members.len(),
             "room joined"
         );
         emit(RoomEvent::Joined(
             code,
-            role,
+            self.role.name().to_string(),
             members,
             state.as_ref().map(Into::into),
         ));

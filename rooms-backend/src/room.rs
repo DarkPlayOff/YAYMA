@@ -5,12 +5,17 @@
 //! snapshot with its own monotonic clock so listeners never need the host's
 //! clock. Everything is ephemeral — a restart closes every room.
 
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
 use tracing::warn;
+
+pub use yayma_rooms_protocol::{
+    accepts_version, projected, ClientMsg, Latency as LatencyEntry, Member as MemberDto,
+    QueueItem, QueueOp, QueueRequestInfo as QueueRequestDto, QueueState, Role, ServerMsg,
+    Snapshot, TrackState, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
+};
 
 /// How long an empty room survives without its host connection. The host
 /// token lets the same client reclaim it before the deadline. A room that still
@@ -81,235 +86,6 @@ const MAX_FADE_MS: u32 = 30_000;
 /// cannot keep up anyway, so the sender is told to retry.
 const MAX_QUEUE_REQUESTS: usize = 8;
 
-/// Wire protocol version. Bump when a change would make an older client
-/// misbehave rather than merely miss a feature: adding a field is safe (serde
-/// ignores unknown keys), renaming or removing one is not.
-pub const PROTOCOL_VERSION: u32 = 1;
-
-/// Oldest client this build still serves. Lowering it accepts an older release
-/// for one rollout window; raising it is how a breaking change forces the
-/// update once every client has had time to pick up the new version.
-pub const MIN_PROTOCOL_VERSION: u32 = 1;
-
-pub fn accepts_version(version: u32) -> bool {
-    (MIN_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&version)
-}
-
-/// `v: 0` is the marker for a build from before versioning and maps to 1, so
-/// the oldest accepted real version cannot be 0.
-const _: () = assert!(MIN_PROTOCOL_VERSION >= 1);
-
-#[derive(Deserialize, Debug)]
-#[serde(tag = "t", rename_all = "lowercase")]
-pub enum ClientMsg {
-    Hello {
-        /// Protocol version the client speaks. Missing means a build from
-        /// before versioning existed, which is version 1.
-        #[serde(default)]
-        v: u32,
-        #[serde(default)]
-        code: String,
-        #[serde(default)]
-        name: String,
-        #[serde(default)]
-        host_token: String,
-        /// Only the Yandex avatar identifier, never a URL: the host is fixed,
-        /// so members cannot point other clients at a URL of their choosing.
-        #[serde(default)]
-        avatar_id: String,
-    },
-    Control {
-        state: TrackState,
-    },
-    /// Host publishes the room queue (and the open-edit switch).
-    Queue {
-        queue: QueueState,
-    },
-    /// Any member asks to change the queue; the server routes it to the host.
-    QueueOp {
-        op: QueueOp,
-    },
-    /// Host answers a routed request.
-    QueueResolve {
-        id: u64,
-        accept: bool,
-    },
-    /// Clock probe. `rtt_ms` is the round trip the client measured for its
-    /// previous probe, so the server can show latency without spending an
-    /// extra round trip of its own.
-    Ping {
-        #[serde(default)]
-        n: u64,
-        #[serde(default)]
-        rtt_ms: Option<u32>,
-    },
-    Close,
-}
-
-#[derive(Deserialize, Serialize, Clone, Debug, Default)]
-pub struct TrackState {
-    pub track_id: String,
-    pub title: String,
-    pub artists: String,
-    pub duration_ms: u32,
-    pub playing: bool,
-    pub position_ms: u64,
-    /// The host's crossfade length. A listener overlaps by the same amount, so
-    /// both sides stay on one timeline instead of one running ahead.
-    #[serde(default)]
-    pub fade_ms: u32,
-    /// The host is repeating the current track, so a listener must replay it
-    /// instead of advancing into the next window row.
-    #[serde(default)]
-    pub repeat_single: bool,
-}
-
-/// One entry of the room's shared queue. Only what the room needs to draw the
-/// list: the host resolves ids to full tracks on its side.
-#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
-pub struct QueueItem {
-    #[serde(default)]
-    pub track_id: String,
-    #[serde(default)]
-    pub title: String,
-    #[serde(default)]
-    pub artists: String,
-    #[serde(default)]
-    pub duration_ms: u32,
-    /// Cover URL, so a listener shows the same row as the host even for a
-    /// track its own account cannot see. Empty means placeholder art.
-    #[serde(default)]
-    pub cover: String,
-}
-
-#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
-pub struct QueueState {
-    /// A window around the current track, not the host's whole queue.
-    #[serde(default)]
-    pub items: Vec<QueueItem>,
-    /// Index of the current track within `items`.
-    #[serde(default)]
-    pub index: u32,
-    /// Absolute queue position of `items[0]`; absolute = `start + i`.
-    #[serde(default)]
-    pub start: u32,
-    /// Length of the host's full queue.
-    #[serde(default)]
-    pub total: u32,
-    /// Host-side switch: listeners' edits apply without waiting for approval.
-    #[serde(default)]
-    pub open_edit: bool,
-}
-
-/// A listener's edit. Addressed by track id rather than by position, so a
-/// request still means something if the queue changed while the host was
-/// deciding; a track that is gone by then is simply not found.
-#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub enum QueueOp {
-    Add { item: QueueItem },
-    Remove { track_id: String },
-    Move { track_id: String, to: u32 },
-}
-
-#[derive(Serialize, Clone, Debug)]
-pub struct MemberDto {
-    pub id: u64,
-    pub name: String,
-    pub is_host: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub avatar_id: Option<String>,
-}
-
-/// Latency of one member, in the small frame that updates it. Kept out of
-/// `Members` so a changing ping does not resend names and avatars.
-#[derive(Serialize, Clone, Debug)]
-pub struct LatencyEntry {
-    pub id: u64,
-    pub ms: u32,
-}
-
-#[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct Snapshot {
-    pub track_id: String,
-    pub title: String,
-    pub artists: String,
-    pub duration_ms: u32,
-    pub playing: bool,
-    pub position_ms: u64,
-    /// Server clock (ms) when `position_ms` was true.
-    pub updated_at: i64,
-    /// The host's crossfade, forwarded so listeners overlap the same way.
-    pub fade_ms: u32,
-    /// The host is repeating the current track, so listeners replay it.
-    pub repeat_single: bool,
-}
-
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    Host,
-    Listener,
-}
-
-#[derive(Serialize, Debug)]
-#[serde(tag = "t", rename_all = "lowercase")]
-pub enum ServerMsg {
-    Joined {
-        code: String,
-        role: Role,
-        self_id: u64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        host_token: Option<String>,
-        members: Vec<MemberDto>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        state: Option<Snapshot>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        queue: Option<QueueState>,
-        /// Pending edits, only for a joining host: they were routed to its
-        /// previous connection, which a reconnect replaced.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        requests: Vec<QueueRequestDto>,
-        server_ms: i64,
-    },
-    State {
-        state: Snapshot,
-        server_ms: i64,
-    },
-    Queue {
-        queue: QueueState,
-    },
-    /// Sent only to the host: a listener wants the queue changed.
-    QueueRequest {
-        id: u64,
-        from_id: u64,
-        name: String,
-        op: QueueOp,
-    },
-    /// Sent to the requester once the host decided.
-    QueueResolved {
-        id: u64,
-        from_id: u64,
-        accept: bool,
-    },
-    Members {
-        members: Vec<MemberDto>,
-    },
-    Pong {
-        n: u64,
-        server_ms: i64,
-    },
-    Latency {
-        entries: Vec<LatencyEntry>,
-    },
-    Closed {
-        reason: &'static str,
-    },
-    Error {
-        code: &'static str,
-        message: String,
-    },
-}
 
 pub struct Member {
     pub name: String,
@@ -371,12 +147,45 @@ struct QueueRequest {
     op: QueueOp,
 }
 
-#[derive(Serialize, Clone, Debug)]
-pub struct QueueRequestDto {
-    id: u64,
-    from_id: u64,
-    name: String,
-    op: QueueOp,
+
+/// One outgoing frame and the connections it goes to. Delivered after the
+/// registry lock is released, so a large JSON frame is serialized once outside
+/// the lock that every connection shares.
+struct Target {
+    tx: mpsc::Sender<Arc<str>>,
+    closed: Arc<Notify>,
+}
+
+#[derive(Default)]
+pub struct Outbound {
+    frames: Vec<(ServerMsg, Vec<Target>)>,
+    wake: Vec<Arc<Notify>>,
+}
+
+impl Outbound {
+    fn broadcast(&mut self, msg: ServerMsg, targets: Vec<Target>) {
+        if !targets.is_empty() {
+            self.frames.push((msg, targets));
+        }
+    }
+
+    fn wake(&mut self, closed: Arc<Notify>) {
+        self.wake.push(closed);
+    }
+
+    pub fn deliver(self) {
+        for (msg, targets) in self.frames {
+            let text: Arc<str> = frame(&msg).into();
+            for target in targets {
+                if target.tx.try_send(text.clone()).is_err() {
+                    target.closed.notify_one();
+                }
+            }
+        }
+        for closed in self.wake {
+            closed.notify_one();
+        }
+    }
 }
 
 // Built once per join and consumed immediately, so the variant size only
@@ -582,11 +391,25 @@ impl Registry {
         tx: mpsc::Sender<Arc<str>>,
         host_token: &str,
     ) -> JoinOutcome {
+        let (outcome, out) = self.join_deferred(code, name, avatar_id, tx, host_token);
+        out.deliver();
+        outcome
+    }
+
+    pub fn join_deferred(
+        &mut self,
+        code: &str,
+        name: String,
+        avatar_id: Option<String>,
+        tx: mpsc::Sender<Arc<str>>,
+        host_token: &str,
+    ) -> (JoinOutcome, Outbound) {
+        let mut out = Outbound::default();
         let code = normalize_code(code);
         // Only a complete code can name a room; anything shorter is a typo in
         // progress, not a guess worth counting.
         if code.len() != CODE_LEN {
-            return JoinOutcome::NotFound;
+            return (JoinOutcome::NotFound, out);
         }
         if !self.rooms.contains_key(&code) {
             self.failed_lookups += 1;
@@ -597,7 +420,7 @@ impl Registry {
                     "room lookups are missing; possible code guessing"
                 );
             }
-            return JoinOutcome::NotFound;
+            return (JoinOutcome::NotFound, out);
         }
         let now_ms = now_ms();
         let connections = self.connections;
@@ -611,7 +434,7 @@ impl Registry {
         // the old socket is already gone, the room may sit one member over
         // the cap; a room without its host is useless.
         if !is_host && room.members.len() >= MAX_MEMBERS {
-            return JoinOutcome::Full;
+            return (JoinOutcome::Full, out);
         }
         let conn = room.next_member_id;
         room.next_member_id += 1;
@@ -620,7 +443,7 @@ impl Registry {
         // a second connection slot.
         let reclaimed = is_host && room.host_conn.is_some_and(|old| old != conn);
         if connections + 1 - usize::from(reclaimed) > max_connections || over_memory {
-            return JoinOutcome::Busy;
+            return (JoinOutcome::Busy, out);
         }
         if is_host {
             // A reconnect races the old socket: evict it so the same account
@@ -629,7 +452,9 @@ impl Registry {
                 && let Some(old) = room.host_conn.take()
                 && let Some(old_member) = room.members.remove(&old)
             {
-                old_member.deliver(frame(&ServerMsg::Closed { reason: "replaced" }));
+                old_member.deliver(frame(&ServerMsg::Closed {
+                    reason: "replaced".into(),
+                }));
                 old_member.closed.notify_one();
                 self.connections = self.connections.saturating_sub(1);
             }
@@ -662,23 +487,26 @@ impl Registry {
         // The new socket gets the member list in `Joined`, so only the members
         // already in the room need the broadcast. Sending it twice would spend
         // one of the room's two frames per second for nothing.
-        emit_members(room, Some(conn));
+        emit_members(room, Some(conn), &mut out);
 
-        JoinOutcome::Joined {
-            code,
-            conn,
-            role,
-            // Only `create` hands the token out. On a reconnect the client
-            // already has it, and every extra frame carrying it is another
-            // chance for it to land in a proxy log.
-            host_token: None,
-            members: room.members_dto(),
-            state: room.snapshot.clone(),
-            queue: room.queue.clone(),
-            requests: room.host_requests(role == Role::Host),
-            server_ms: now_ms,
-            closed,
-        }
+        (
+            JoinOutcome::Joined {
+                code,
+                conn,
+                role,
+                // Only `create` hands the token out. On a reconnect the client
+                // already has it, and every extra frame carrying it is another
+                // chance for it to land in a proxy log.
+                host_token: None,
+                members: room.members_dto(),
+                state: room.snapshot.clone(),
+                queue: room.queue.clone(),
+                requests: room.host_requests(role == Role::Host),
+                server_ms: now_ms,
+                closed,
+            },
+            out,
+        )
     }
 
     /// Records the round trip a client measured and reports it to the room.
@@ -688,17 +516,22 @@ impl Registry {
     /// network costs a handful of bytes a minute instead of a full member
     /// list (with avatars) every ten seconds.
     pub fn record_latency(&mut self, code: &str, conn: u64, rtt_ms: u32) {
+        self.record_latency_deferred(code, conn, rtt_ms).deliver();
+    }
+
+    pub fn record_latency_deferred(&mut self, code: &str, conn: u64, rtt_ms: u32) -> Outbound {
+        let mut out = Outbound::default();
         let rtt_ms = rtt_ms.min(MAX_LATENCY_MS);
         let Some(room) = self.rooms.get_mut(code) else {
-            return;
+            return out;
         };
         let Some(member) = room.members.get_mut(&conn) else {
-            return;
+            return out;
         };
         member.ping_ms = Some(rtt_ms);
         // A frame already waiting for budget carries this sample too.
         if room.pending_latency {
-            return;
+            return out;
         }
         // Compare against the number listeners actually saw, not the previous
         // private sample: a change made inside the window is not lost just
@@ -709,19 +542,32 @@ impl Registry {
                 .last_latency
                 .is_none_or(|at| at.elapsed() >= LATENCY_INTERVAL);
         if due {
-            emit_latency(room);
+            emit_latency(room, &mut out);
         }
+        out
     }
 
     /// Accepts a control frame only from the current host. Returns false when
     /// the sender is a listener (or a replaced host).
     pub fn control(&mut self, code: &str, conn: u64, state: TrackState) -> bool {
+        let (accepted, out) = self.control_deferred(code, conn, state);
+        out.deliver();
+        accepted
+    }
+
+    pub fn control_deferred(
+        &mut self,
+        code: &str,
+        conn: u64,
+        state: TrackState,
+    ) -> (bool, Outbound) {
+        let mut out = Outbound::default();
         let now_ms = now_ms();
         let Some(room) = self.rooms.get_mut(code) else {
-            return false;
+            return (false, out);
         };
         if room.host_conn != Some(conn) {
-            return false;
+            return (false, out);
         }
         let state = sanitize(state);
         // A resent snapshot changes nothing; do not pay 15 copies for it.
@@ -730,7 +576,7 @@ impl Registry {
             && prev.playing == state.playing
             && prev.position_ms == state.position_ms
         {
-            return true;
+            return (true, out);
         }
         room.snapshot = Some(Snapshot {
             track_id: state.track_id,
@@ -744,22 +590,34 @@ impl Registry {
             repeat_single: state.repeat_single,
         });
         room.last_activity = Instant::now();
-        emit_state(room, now_ms);
-        true
+        emit_state(room, now_ms, &mut out);
+        (true, out)
     }
 
     /// Stores and broadcasts the queue the host published. Returns false when
     /// the sender is not the current host.
     pub fn publish_queue(&mut self, code: &str, conn: u64, queue: QueueState) -> bool {
+        let (accepted, out) = self.publish_queue_deferred(code, conn, queue);
+        out.deliver();
+        accepted
+    }
+
+    pub fn publish_queue_deferred(
+        &mut self,
+        code: &str,
+        conn: u64,
+        queue: QueueState,
+    ) -> (bool, Outbound) {
+        let mut out = Outbound::default();
         let Some(room) = self.rooms.get_mut(code) else {
-            return false;
+            return (false, out);
         };
         if room.host_conn != Some(conn) {
-            return false;
+            return (false, out);
         }
         let queue = sanitize_queue(queue);
         if room.queue.as_ref() == Some(&queue) {
-            return true;
+            return (true, out);
         }
         room.queue = Some(queue.clone());
         room.last_activity = Instant::now();
@@ -782,8 +640,8 @@ impl Registry {
                 false
             });
         }
-        emit_queue(room);
-        true
+        emit_queue(room, &mut out);
+        (true, out)
     }
 
     /// Routes a listener's edit to the host. An error code comes back instead
@@ -862,36 +720,47 @@ impl Registry {
     /// Sends deferred snapshots whose room has budget again. Called on a timer;
     /// without it the last state of a burst would never reach listeners.
     pub fn flush_pending(&mut self) {
+        self.flush_pending_deferred().deliver();
+    }
+
+    pub fn flush_pending_deferred(&mut self) -> Outbound {
+        let mut out = Outbound::default();
         let now_ms = now_ms();
         for room in self.rooms.values_mut() {
             if room.pending_state {
-                emit_state(room, now_ms);
+                emit_state(room, now_ms, &mut out);
             }
             if room.pending_queue {
-                emit_queue(room);
+                emit_queue(room, &mut out);
             }
             if room.pending_members {
-                emit_members(room, None);
+                emit_members(room, None, &mut out);
             }
             if room.pending_latency {
-                emit_latency(room);
+                emit_latency(room, &mut out);
             }
         }
+        out
     }
 
     /// Removes a connection. Host loss freezes playback and keeps the room
     /// alive for [`HOST_GRACE`] when it is empty, or for as long as any
     /// listener stays, so a closed laptop does not end everyone's session.
     pub fn leave(&mut self, code: &str, conn: u64) {
+        self.leave_deferred(code, conn).deliver();
+    }
+
+    pub fn leave_deferred(&mut self, code: &str, conn: u64) -> Outbound {
+        let mut out = Outbound::default();
         let now_ms = now_ms();
         let Some(room) = self.rooms.get_mut(code) else {
-            return;
+            return out;
         };
         // A socket that was never a member (a replaced host's old connection)
         // still reaches `leave`; sending a member list for it would spend one
         // of the room's two frames per second for nothing.
         if room.members.remove(&conn).is_none() {
-            return;
+            return out;
         }
         self.connections = self.connections.saturating_sub(1);
         // A request from a member who left can never be answered, and the
@@ -918,30 +787,42 @@ impl Registry {
                 snapshot.position_ms = projected(snapshot, now_ms);
                 snapshot.playing = false;
                 snapshot.updated_at = now_ms;
-                emit_state(room, now_ms);
+                emit_state(room, now_ms, &mut out);
             }
         }
 
-        emit_members(room, None);
+        emit_members(room, None, &mut out);
+        out
     }
 
     /// Host closed the room explicitly.
     pub fn close(&mut self, code: &str, conn: u64) {
+        self.close_deferred(code, conn).deliver();
+    }
+
+    pub fn close_deferred(&mut self, code: &str, conn: u64) -> Outbound {
+        let mut out = Outbound::default();
         let Some(room) = self.rooms.get(code) else {
-            return;
+            return out;
         };
         if room.host_conn != Some(conn) {
-            return;
+            return out;
         }
-        shutdown(room, "room_closed");
+        shutdown(room, "room_closed", &mut out);
         self.connections = self.connections.saturating_sub(room.members.len());
         self.rooms.remove(code);
+        out
     }
 
     /// Drops rooms whose host-grace window ended with nobody left, and closes
     /// empty rooms nobody has used for [`IDLE_EMPTY_ROOM`]. Frames that cannot
     /// be delivered are dropped with the room.
     pub fn cleanup(&mut self) {
+        self.cleanup_deferred().deliver();
+    }
+
+    pub fn cleanup_deferred(&mut self) -> Outbound {
+        let mut out = Outbound::default();
         let now = Instant::now();
         let mut drop_codes = Vec::new();
         for (code, room) in &mut self.rooms {
@@ -961,7 +842,11 @@ impl Registry {
                     .is_none_or(|snapshot| !snapshot.playing)
                 && now.saturating_duration_since(room.last_activity) >= IDLE_EMPTY_ROOM;
             if expired || idle {
-                shutdown(room, if expired { "host_timeout" } else { "idle" });
+                shutdown(
+                    room,
+                    if expired { "host_timeout" } else { "idle" },
+                    &mut out,
+                );
                 drop_codes.push(code.clone());
             }
         }
@@ -970,6 +855,7 @@ impl Registry {
                 self.connections = self.connections.saturating_sub(room.members.len());
             }
         }
+        out
     }
 }
 
@@ -1002,20 +888,6 @@ impl Room {
     }
 }
 
-/// Position at `now_ms`, capped by the track duration so a stale snapshot
-/// cannot scroll past the end.
-pub fn projected(snapshot: &Snapshot, now_ms: i64) -> u64 {
-    if !snapshot.playing {
-        return snapshot.position_ms;
-    }
-    let elapsed = (now_ms - snapshot.updated_at).max(0) as u64;
-    let position = snapshot.position_ms.saturating_add(elapsed);
-    if snapshot.duration_ms > 0 {
-        position.min(u64::from(snapshot.duration_ms))
-    } else {
-        position
-    }
-}
 
 /// Server clock, in ms since start. A plain atomic instead of a registry read:
 /// every client ping asks for this, and taking the registry mutex on that hot
@@ -1230,10 +1102,15 @@ pub fn frame(msg: &ServerMsg) -> String {
 
 /// Tells every member why the room ended and wakes each socket so it closes.
 /// Shared by `close` and `cleanup` so the two paths cannot drift apart.
-fn shutdown(room: &Room, reason: &'static str) {
+fn shutdown(room: &Room, reason: &'static str, out: &mut Outbound) {
+    out.broadcast(
+        ServerMsg::Closed {
+            reason: reason.into(),
+        },
+        room.targets(None),
+    );
     for member in room.members.values() {
-        member.deliver(frame(&ServerMsg::Closed { reason }));
-        member.closed.notify_one();
+        out.wake(member.closed.clone());
     }
 }
 
@@ -1250,33 +1127,33 @@ impl Member {
 /// Sends the room's current snapshot if the budget allows, otherwise marks it
 /// as pending. The snapshot is complete, so dropping intermediate ones loses
 /// nothing — the last one wins.
-fn emit_state(room: &mut Room, now_ms: i64) {
+fn emit_state(room: &mut Room, now_ms: i64, out: &mut Outbound) {
     if !take_token(room) {
         room.pending_state = true;
         return;
     }
     room.pending_state = false;
     if let Some(snapshot) = room.snapshot.clone() {
-        broadcast(
-            room,
-            &ServerMsg::State {
+        out.broadcast(
+            ServerMsg::State {
                 state: snapshot,
                 server_ms: now_ms,
             },
+            room.targets(None),
         );
     }
 }
 
 /// Sends the stored queue if the shared budget allows. It shares the state
 /// budget because every queue frame is copied to every listener too.
-fn emit_queue(room: &mut Room) {
+fn emit_queue(room: &mut Room, out: &mut Outbound) {
     if !take_token(room) {
         room.pending_queue = true;
         return;
     }
     room.pending_queue = false;
     if let Some(queue) = room.queue.clone() {
-        broadcast(room, &ServerMsg::Queue { queue });
+        out.broadcast(ServerMsg::Queue { queue }, room.targets(None));
     }
 }
 
@@ -1284,27 +1161,24 @@ fn emit_queue(room: &mut Room) {
 /// pending. Joins and leaves must not bypass the budget: anyone who knows the
 /// code can cycle sockets, and two member lists per cycle fill every
 /// listener's outbox and get it disconnected.
-fn emit_members(room: &mut Room, except: Option<u64>) {
+fn emit_members(room: &mut Room, except: Option<u64>, out: &mut Outbound) {
     if !take_token(room) {
         room.pending_members = true;
         return;
     }
     room.pending_members = false;
-    let text: Arc<str> = frame(&ServerMsg::Members {
-        members: room.members_dto(),
-    })
-    .into();
-    for (id, member) in &room.members {
-        if Some(*id) != except {
-            member.deliver(text.clone());
-        }
-    }
+    out.broadcast(
+        ServerMsg::Members {
+            members: room.members_dto(),
+        },
+        room.targets(except),
+    );
 }
 
 /// Sends the latency deltas if the shared budget allows. The room's own
 /// one-minute window decides when this is tried; the budget is what keeps a
 /// join flood from turning every newcomer's first ping into a frame.
-fn emit_latency(room: &mut Room) {
+fn emit_latency(room: &mut Room, out: &mut Outbound) {
     // Work out what moved before spending a token: a probe that changed
     // nothing must not eat a broadcast the host could have used for a seek,
     // and `last_latency` stays where it was so the next probe tries again.
@@ -1334,7 +1208,7 @@ fn emit_latency(room: &mut Room) {
         }
     }
     room.last_latency = Some(Instant::now());
-    broadcast(room, &ServerMsg::Latency { entries });
+    out.broadcast(ServerMsg::Latency { entries }, room.targets(None));
 }
 
 /// Refills the room's token bucket and spends one token. Shared by every
@@ -1353,11 +1227,16 @@ fn take_token(room: &mut Room) -> bool {
     true
 }
 
-fn broadcast(room: &Room, msg: &ServerMsg) {
-    // Allocated once per room: listeners share this `Arc`, not a copy each.
-    let text: Arc<str> = frame(msg).into();
-    for member in room.members.values() {
-        member.deliver(text.clone());
+impl Room {
+    fn targets(&self, except: Option<u64>) -> Vec<Target> {
+        self.members
+            .iter()
+            .filter(|(id, _)| Some(**id) != except)
+            .map(|(_, member)| Target {
+                tx: member.tx.clone(),
+                closed: member.closed.clone(),
+            })
+            .collect()
     }
 }
 

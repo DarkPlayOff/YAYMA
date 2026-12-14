@@ -4005,6 +4005,14 @@ dependencies = [
  "wayclip-global-hotkey",
  "windows",
  "yandex-music",
+ "yayma-rooms-protocol",
+]
+
+[[package]]
+name = "yayma-rooms-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
