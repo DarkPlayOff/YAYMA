@@ -218,6 +218,20 @@ fn https_only(url: &str) -> Option<String> {
         .map(|_| url.to_string())
 }
 
+/// A cover URL from the untrusted remote list: https and one of Yandex's
+/// avatar hosts, so a poisoned list cannot make devices fetch from elsewhere.
+fn remote_cover(uri: &str) -> Option<String> {
+    let url = https_only(&format_cover_ref(uri.trim(), COVER_SIZE_MEDIUM))?;
+    crate::util::hosts::is_yandex_cover_host(&url).then_some(url)
+}
+
+/// A user-entered cover URL: any https host, fetched by the plain client
+/// (never with Yandex credentials). `format_cover_ref` expands `%%`.
+fn local_cover(uri: &str) -> Option<String> {
+    let url = https_only(&format_cover_ref(uri.trim(), COVER_SIZE_MEDIUM))?;
+    crate::util::hosts::is_public_url(&url).then_some(url)
+}
+
 fn resolve_storage_url(raw: &serde_json::Value, template: Option<&str>) -> String {
     let raw_str = value_id(raw);
     let resolved = match template {
@@ -259,12 +273,14 @@ impl RemoteMerged {
         for storage in &self.storages {
             if let Some(url) = storage.tracks.get(track_id)
                 && let Some(url) = https_only(url)
+                && crate::util::hosts::is_public_url(&url)
             {
                 return Some(url);
             }
             if storage.track_ids.contains(track_id)
                 && let Some(template) = &storage.url_template
                 && let Some(url) = https_only(&httpsify(&template.replace("%%", track_id)))
+                && crate::util::hosts::is_public_url(&url)
             {
                 return Some(url);
             }
@@ -491,10 +507,11 @@ fn set_remote_list_json(json: &str) -> bool {
 /// Fetches the current remote list, swaps it in and persists the raw JSON
 /// so offline launches keep working.
 pub async fn refresh_remote_list(ctx: &AppContext) -> bool {
+    // Third-party list: plain client with system roots and NO OAuth headers.
     let request = ctx
         .core
         .api
-        .http_client
+        .third_party_client
         .get(REMOTE_LIST_URL)
         .timeout(Duration::from_secs(15));
     let text = match request.send().await {
@@ -674,6 +691,7 @@ pub fn audio_url(track_id: &str) -> Option<String> {
     if let Some(local) = st.local.tracks.get(&base)
         && let Some(url) = local.audio_url.as_deref().filter(|u| !u.trim().is_empty())
         && let Some(url) = https_only(&httpsify(url.trim()))
+        && crate::util::hosts::is_public_url(&url)
     {
         return Some(url);
     }
@@ -694,6 +712,7 @@ pub fn patched_cover(track_id: &str, size: &str) -> Option<String> {
     if let Some(local) = st.local.tracks.get(&base)
         && let Some(cover) = local.cover_url.as_deref().filter(|c| !c.trim().is_empty())
         && let Some(url) = https_only(&format_cover_ref(cover.trim(), size))
+        && crate::util::hosts::is_public_url(&url)
     {
         return Some(url);
     }
@@ -705,6 +724,7 @@ pub fn patched_cover(track_id: &str, size: &str) -> Option<String> {
         .get(&base)
         .and_then(|p| p.cover_source())
         .and_then(|u| https_only(&format_cover_ref(u, size)))
+        .filter(|url| crate::util::hosts::is_yandex_cover_host(url))
 }
 
 /// Best-effort duration probe for a replacement audio file (header-based;
@@ -795,7 +815,16 @@ fn cover_from(uri: &str) -> Option<String> {
     if uri.is_empty() {
         None
     } else {
-        https_only(&format_cover_ref(uri, COVER_SIZE_MEDIUM))
+        remote_cover(uri)
+    }
+}
+
+fn local_cover_from(uri: &str) -> Option<String> {
+    let uri = uri.trim();
+    if uri.is_empty() {
+        None
+    } else {
+        local_cover(uri)
     }
 }
 
@@ -820,7 +849,9 @@ fn patch_artist_name(st: &SpoofState, artist: &mut TrackArtistDto) {
     }
 }
 
-fn album_cover_source_in(st: &SpoofState, album_id: &str) -> Option<String> {
+/// `(source, is_remote)`: the raw cover reference and whether it came from
+/// the untrusted remote list (so callers know which host check applies).
+fn album_cover_source_in(st: &SpoofState, album_id: &str) -> Option<(String, bool)> {
     let base = base_id(album_id);
     if let Some(local) = st.local.albums.get(&base)
         && let Some(cover) = local
@@ -828,21 +859,24 @@ fn album_cover_source_in(st: &SpoofState, album_id: &str) -> Option<String> {
             .as_deref()
             .map(str::trim)
             .filter(|c| !c.is_empty())
+        && local_cover_from(cover).is_some()
     {
-        return Some(cover.to_string());
+        return Some((cover.to_string(), false));
     }
     if st.local.disabled.contains(&format!("album:{base}")) {
         return None;
     }
-    st.remote
-        .albums
-        .get(&base)
-        .and_then(|p| p.cover_source())
-        .map(str::to_string)
+    let source = st.remote.albums.get(&base).and_then(|p| p.cover_source())?;
+    cover_from(source).map(|_| (source.to_string(), true))
 }
 
 fn album_cover(st: &SpoofState, album_id: &str) -> Option<String> {
-    album_cover_source_in(st, album_id).and_then(|u| cover_from(&u))
+    let (source, remote) = album_cover_source_in(st, album_id)?;
+    if remote {
+        cover_from(&source)
+    } else {
+        local_cover_from(&source)
+    }
 }
 
 /// Raw cover URI an album patch would show (unformatted, may contain `%%`).
@@ -850,12 +884,20 @@ fn album_cover(st: &SpoofState, album_id: &str) -> Option<String> {
 /// `albums` entry to inherit through — spoof-volume callers fill the gap
 /// from here.
 pub fn album_cover_source(album_id: &str) -> Option<String> {
-    album_cover_source_in(&state().read(), album_id)
+    album_cover_source_in(&state().read(), album_id).map(|(source, _)| source)
 }
 
 /// [`album_cover_source`] formatted at `size` for direct DTO use.
 pub fn album_cover_url(album_id: &str, size: &str) -> Option<String> {
-    album_cover_source(album_id).and_then(|u| https_only(&format_cover_ref(&u, size)))
+    let st = state().read();
+    let (source, remote) = album_cover_source_in(&st, album_id)?;
+    let url = https_only(&format_cover_ref(&source, size))?;
+    let allowed = if remote {
+        crate::util::hosts::is_yandex_cover_host(&url)
+    } else {
+        crate::util::hosts::is_public_url(&url)
+    };
+    allowed.then_some(url)
 }
 
 /// Owning album for a track, from local spoof volumes first, then the
@@ -921,7 +963,7 @@ fn apply_local_track(dto: &mut SimpleTrackDto, local: &LocalEntitySpoof) {
         dto.duration_ms = d as u32;
     }
     apply_local_title_artists(local, &mut dto.title, &mut dto.artists);
-    if let Some(cover) = local.cover_url.as_deref().and_then(cover_from) {
+    if let Some(cover) = local.cover_url.as_deref().and_then(local_cover_from) {
         dto.cover_url = Some(cover);
     }
 }
@@ -1048,7 +1090,7 @@ fn apply_local_album_to(
     if let Some(a) = &local.artists {
         apply_local_artists(artists, a);
     }
-    if let Some(cover) = local.cover_url.as_deref().and_then(cover_from) {
+    if let Some(cover) = local.cover_url.as_deref().and_then(local_cover_from) {
         *cover_url = Some(cover);
     }
 }
@@ -1126,7 +1168,7 @@ fn apply_artist_fields(
         if let Some(n) = &local.title {
             *name = n.clone();
         }
-        if let Some(cover) = local.cover_url.as_deref().and_then(cover_from) {
+        if let Some(cover) = local.cover_url.as_deref().and_then(local_cover_from) {
             *cover_url = Some(cover);
         }
     }
@@ -1542,6 +1584,49 @@ mod tests {
             },
         );
         assert_eq!(audio_url("111"), None);
+    }
+
+    #[test]
+    fn remote_covers_must_stay_on_yandex_avatar_hosts() {
+        let merged = parse_remote_list(
+            r#"{"sources":[
+              {"tracks":{"1":{"title":"x","coverUri":"avatars.yandex.net/a/%%"},
+                          "2":{"title":"y","coverUri":"evil.example/a/%%"},
+                          "3":{"title":"z","coverUri":"avatars.yandex.net@evil.example/a/%%"}}}
+            ]}"#,
+        )
+        .expect("parse");
+        let _guard = lock();
+        *state().write() = SpoofState {
+            enabled: true,
+            lite: false,
+            remote: merged,
+            local: LocalSpoofs::default(),
+        };
+        assert_eq!(
+            patched_cover("1", "600x600").as_deref(),
+            Some("https://avatars.yandex.net/a/600x600")
+        );
+        assert_eq!(patched_cover("2", "600x600"), None);
+        assert_eq!(patched_cover("3", "600x600"), None);
+    }
+
+    #[test]
+    fn private_host_replacement_audio_is_rejected() {
+        let merged = parse_remote_list(
+            r#"{"sources":[{"tracksStorages":[{"tracks":{
+              "1":"https://192.168.1.10/a.mp3",
+              "2":"https://localhost/a.mp3",
+              "3":"https://cdn.example.net/a.mp3"
+            }}]}]}"#,
+        )
+        .expect("parse");
+        assert_eq!(merged.audio_url("1"), None);
+        assert_eq!(merged.audio_url("2"), None);
+        assert_eq!(
+            merged.audio_url("3").as_deref(),
+            Some("https://cdn.example.net/a.mp3")
+        );
     }
 
     #[test]

@@ -83,6 +83,9 @@ pub struct ApiService {
     /// the other gets the request rejected with 403.
     file_info_client: Arc<YandexMusicClient>,
     pub http_client: reqwest::Client,
+    /// Plain client for URLs that are not Yandex-owned (FckCensor list,
+    /// third-party replacement audio): system trust roots, no auth headers.
+    pub third_party_client: reqwest::Client,
     user_id: u64,
     pub quality: RwLock<AudioQuality>,
     /// "Меньше ИИ": ask the rotor for fewer AI-generated tracks. The official
@@ -148,6 +151,13 @@ impl ApiService {
             .read_timeout(FILE_INFO_REQUEST_TIMEOUT)
             .build()?;
 
+        let third_party_client = reqwest::Client::builder()
+            .user_agent(crate::util::tls::USER_AGENT)
+            .connect_timeout(FILE_INFO_REQUEST_TIMEOUT)
+            .read_timeout(FILE_INFO_REQUEST_TIMEOUT)
+            .brotli(true)
+            .build()?;
+
         let client = Arc::new(YandexMusicClient::from_client(http_client.clone()));
 
         let mut file_info_headers = HeaderMap::with_capacity(2);
@@ -186,10 +196,21 @@ impl ApiService {
             client,
             file_info_client,
             http_client,
+            third_party_client,
             user_id,
             quality,
             ai_reduction: AtomicBool::new(false),
         })
+    }
+
+    /// Picks the client that may talk to `url`: the Yandex client only for
+    /// Yandex hosts, the plain one otherwise.
+    pub fn client_for_url(&self, url: &str) -> &reqwest::Client {
+        if crate::util::hosts::is_yandex_host(url) {
+            &self.http_client
+        } else {
+            &self.third_party_client
+        }
     }
 
     pub fn set_quality(&self, quality: AudioQuality) {

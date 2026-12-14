@@ -264,7 +264,8 @@ async fn write_download_cache(
         None => {
             let url =
                 url.ok_or_else(|| AppError::Unknown("missing catalog download url".to_string()))?;
-            let response = crate::http::send_with_retry(|| api.http_client.get(url)).await?;
+            let response =
+                crate::http::send_with_retry(|| api.client_for_url(url).get(url)).await?;
             stream_response_to_file(response, &part_path).await?;
         }
     }
@@ -391,7 +392,7 @@ async fn download_track_to_destination(
         let url = url
             .as_deref()
             .ok_or_else(|| AppError::Unknown("missing catalog download url".to_string()))?;
-        let response = crate::http::send_with_retry(|| api.http_client.get(url)).await?;
+        let response = crate::http::send_with_retry(|| api.client_for_url(url).get(url)).await?;
         stream_response_to_file(response, &tmp_path).await?;
         let bytes = tokio::fs::read(&tmp_path)
             .await

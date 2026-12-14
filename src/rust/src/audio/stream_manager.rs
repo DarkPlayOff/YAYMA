@@ -132,6 +132,7 @@ pub struct StreamManager {
     track_cache: Arc<TrackCache>,
     prewarm_cache: Arc<Mutex<PrewarmCache>>,
     http_client: reqwest::Client,
+    third_party_http_client: reqwest::Client,
 }
 
 impl StreamManager {
@@ -156,12 +157,21 @@ impl StreamManager {
             }
         };
 
+        let third_party_http_client = reqwest::Client::builder()
+            .pool_max_idle_per_host(4)
+            .pool_idle_timeout(std::time::Duration::from_secs(60))
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .read_timeout(std::time::Duration::from_secs(10))
+            .build()
+            .unwrap_or_default();
+
         Self {
             api,
             url_cache,
             track_cache,
             prewarm_cache: Arc::new(Mutex::new(PrewarmCache::default())),
             http_client,
+            third_party_http_client,
         }
     }
 
@@ -322,7 +332,11 @@ impl StreamManager {
             bitrate_kbps,
         } = resolved;
 
-        let client = self.http_client.clone();
+        let client = if crate::util::hosts::is_yandex_host(&url) {
+            self.http_client.clone()
+        } else {
+            self.third_party_http_client.clone()
+        };
         let buffering = stream::BufferingGate::new();
         let track_id = track.id.clone();
         let url_cache = self.url_cache.clone();

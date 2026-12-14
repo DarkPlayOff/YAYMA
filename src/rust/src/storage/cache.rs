@@ -94,7 +94,10 @@ impl Drop for DownloadGuard {
 
 pub struct HttpCache {
     cache_dir: PathBuf,
+    /// Yandex-trust client: only for Yandex hosts (extra whitelist root).
     client: reqwest::Client,
+    /// Plain client for covers from anywhere else: system roots, no extras.
+    third_party_client: reqwest::Client,
     db: Arc<Mutex<AppDatabase>>,
 }
 
@@ -126,9 +129,17 @@ impl HttpCache {
             }
         };
 
+        let third_party_client = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .pool_max_idle_per_host(5)
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .unwrap_or_default();
+
         Self {
             cache_dir,
             client,
+            third_party_client,
             db,
         }
     }
@@ -222,8 +233,12 @@ impl HttpCache {
 
         fs::create_dir_all(&self.cache_dir).await?;
 
-        let response = self
-            .client
+        let client = if crate::util::hosts::is_yandex_host(url) {
+            &self.client
+        } else {
+            &self.third_party_client
+        };
+        let response = client
             .get(url)
             .header("Referer", "https://music.yandex.ru/")
             .send()
