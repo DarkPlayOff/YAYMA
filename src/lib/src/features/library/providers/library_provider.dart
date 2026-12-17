@@ -411,21 +411,22 @@ Future<bool> toggleLikeAction({required String trackId}) async {
 
 void setLibrarySearchQuery(String query) {
   final trimmedQuery = query.trim();
-  librarySearchQuerySignal.value = trimmedQuery;
 
   _librarySearchDebouncer.cancel();
 
   if (trimmedQuery.isEmpty) {
+    if (librarySearchQuerySignal.value.isNotEmpty) {
+      librarySearchQuerySignal.value = '';
+    }
     // Immediately reset search and request the full list
     unawaited(refreshLikedTracks(force: true));
     return;
   }
 
   _librarySearchDebouncer.run(() {
-    // Check if the query changed while waiting. The match itself lives in
-    // Rust (`track_dto_matches_query`): one rule for the stream and this
-    // search, at the cost of one rebuild per (debounced) query.
-    if (librarySearchQuerySignal.value != trimmedQuery) return;
+    // Publish the query only once the debounce fires: updating it per
+    // keystroke rebuilt the visible list before any request was sent.
+    librarySearchQuerySignal.value = trimmedQuery;
     unawaited(refreshLikedTracks(query: trimmedQuery, force: true));
   }, const Duration(milliseconds: 300));
 }

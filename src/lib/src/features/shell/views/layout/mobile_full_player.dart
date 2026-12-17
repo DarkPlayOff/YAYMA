@@ -1611,6 +1611,8 @@ class _MarqueeTitleState extends State<_MarqueeTitle>
           textScaler: MediaQuery.textScalerOf(context),
         )..layout();
         final textWidth = painter.width;
+        final textHeight = painter.height;
+        painter.dispose();
         final reduceMotion = MediaQuery.of(context).disableAnimations;
         final overflow =
             constraints.hasBoundedWidth &&
@@ -1637,7 +1639,7 @@ class _MarqueeTitleState extends State<_MarqueeTitle>
           child: ClipRect(
             child: SizedBox(
               width: constraints.maxWidth,
-              height: painter.height,
+              height: textHeight,
               child: OverflowBox(
                 alignment: Alignment.centerLeft,
                 minWidth: 0,
@@ -1751,9 +1753,7 @@ class _FullPlayerControls extends StatelessWidget {
                   size: 24,
                   likedColor: accent,
                   onTap: trackId != null
-                      ? () => unawaited(
-                          toggleLikeAction(trackId: trackId),
-                        )
+                      ? () => unawaited(toggleLikeAction(trackId: trackId))
                       : null,
                 ),
               ),

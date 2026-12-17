@@ -116,111 +116,107 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
 
   @override
   Widget build(BuildContext context) {
-    return SignalBuilder(
-      builder: (context) {
-        final isNarrow = context.isNarrow;
+    final isNarrow = context.isNarrow;
 
-        final effectivePadding =
-            widget.contentPadding ??
-            EdgeInsets.symmetric(
-              horizontal: isNarrow ? 8 : 12,
-              vertical: isNarrow ? 4 : 8,
-            );
+    final effectivePadding =
+        widget.contentPadding ??
+        EdgeInsets.symmetric(
+          horizontal: isNarrow ? 8 : 12,
+          vertical: isNarrow ? 4 : 8,
+        );
 
-        return Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: _handleTap,
-            onHover: (value) => _isHovered.value = value,
-            onHighlightChanged: (value) => _isPressed.value = value,
-            hoverColor: Theme.of(
-              context,
-            ).colorScheme.onSurface.withValues(alpha: 0.06),
-            focusColor: Colors.transparent,
-            highlightColor: Colors.transparent,
-            splashColor: Theme.of(
-              context,
-            ).colorScheme.primary.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(AppRadius.sm),
-            child: AnimatedBuilder(
-              animation: Listenable.merge([_isHovered, _isPressed]),
-              builder: (context, _) {
-                final isPressed = _isPressed.value;
-                final showHighlighted = _isHovered.value;
-                return AnimatedScale(
-                  scale: isPressed ? 0.98 : 1.0,
-                  duration: Duration(milliseconds: isPressed ? 80 : 180),
-                  curve: isPressed ? Curves.easeOutCubic : Curves.easeOutBack,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    padding: effectivePadding,
-                    decoration: BoxDecoration(
-                      color: showHighlighted
-                          ? Theme.of(
-                              context,
-                            ).colorScheme.onSurface.withValues(alpha: 0.08)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(AppRadius.sm),
-                    ),
-                    child: Row(
-                      children: [
-                        if (widget.leading != null) ...[
-                          _LeadingPlayingBadge(
-                            trackId: widget.trackId,
-                            child: _adjustLeading(widget.leading!, isNarrow),
-                          ),
-                          SizedBox(width: isNarrow ? 12 : 16),
-                        ],
-                        Expanded(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: _handleTap,
+        onHover: (value) => _isHovered.value = value,
+        onHighlightChanged: (value) => _isPressed.value = value,
+        hoverColor: Theme.of(
+          context,
+        ).colorScheme.onSurface.withValues(alpha: 0.06),
+        focusColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+        splashColor: Theme.of(
+          context,
+        ).colorScheme.primary.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        child: AnimatedBuilder(
+          animation: Listenable.merge([_isHovered, _isPressed]),
+          builder: (context, _) {
+            final isPressed = _isPressed.value;
+            final showHighlighted = _isHovered.value;
+            return AnimatedScale(
+              scale: isPressed ? 0.98 : 1.0,
+              duration: Duration(milliseconds: isPressed ? 80 : 180),
+              curve: isPressed ? Curves.easeOutCubic : Curves.easeOutBack,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                padding: effectivePadding,
+                decoration: BoxDecoration(
+                  color: showHighlighted
+                      ? Theme.of(
+                          context,
+                        ).colorScheme.onSurface.withValues(alpha: 0.08)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                ),
+                child: Row(
+                  children: [
+                    if (widget.leading != null) ...[
+                      _LeadingPlayingBadge(
+                        trackId: widget.trackId,
+                        child: _adjustLeading(widget.leading!, isNarrow),
+                      ),
+                      SizedBox(width: isNarrow ? 12 : 16),
+                    ],
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
                             children: [
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: _TrackTileTitle(
-                                      trackId: widget.trackId,
-                                      title: widget.title,
-                                      version: widget.version,
-                                      isNarrow: isNarrow,
-                                      onTap: widget.onTitleTap,
-                                    ),
-                                  ),
-                                  SpoofBadge(
-                                    isSpoofed: widget.isSpoofed,
-                                    size: isNarrow ? 14 : 16,
-                                  ),
-                                  _TrackTileDownloadBadge(
-                                    trackId: widget.trackId,
-                                    isNarrow: isNarrow,
-                                  ),
-                                ],
+                              Flexible(
+                                child: _TrackTileTitle(
+                                  trackId: widget.trackId,
+                                  title: widget.title,
+                                  version: widget.version,
+                                  isNarrow: isNarrow,
+                                  onTap: widget.onTitleTap,
+                                ),
                               ),
-                              const SizedBox(height: 2),
-                              ArtistNamesWidget(
-                                artists: widget.artists,
-                                fontSize: isNarrow ? 13 : 15,
+                              SpoofBadge(
+                                isSpoofed: widget.isSpoofed,
+                                size: isNarrow ? 14 : 16,
+                              ),
+                              _TrackTileDownloadBadge(
+                                trackId: widget.trackId,
+                                isNarrow: isNarrow,
                               ),
                             ],
                           ),
-                        ),
-                        SizedBox(width: isNarrow ? 12 : 16),
-                        _TrackTileActions(
-                          showHighlighted: showHighlighted,
-                          trailing: widget.trailing,
-                          hoverActions: widget.hoverActions,
-                          onShowSheet: _showTrackBottomSheet,
-                        ),
-                      ],
+                          const SizedBox(height: 2),
+                          ArtistNamesWidget(
+                            artists: widget.artists,
+                            fontSize: isNarrow ? 13 : 15,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                );
-              },
-            ),
-          ),
-        );
-      },
+                    SizedBox(width: isNarrow ? 12 : 16),
+                    _TrackTileActions(
+                      showHighlighted: showHighlighted,
+                      trailing: widget.trailing,
+                      hoverActions: widget.hoverActions,
+                      onShowSheet: _showTrackBottomSheet,
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 }

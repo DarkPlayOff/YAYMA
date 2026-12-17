@@ -704,11 +704,12 @@ pub async fn get_artist_details(
     page_size: u32,
 ) -> Option<ArtistDetailsDto> {
     let (liked, disliked) = get_liked_snapshot(ctx).await;
-    let (artist_res, tracks_res) = tokio::join!(
+    let (artist_res, tracks_res, listeners_res) = tokio::join!(
         ctx.core.api.fetch_artist(artist_id.clone()),
         ctx.core
             .api
-            .fetch_artist_tracks_paginated(artist_id.clone(), page, page_size)
+            .fetch_artist_tracks_paginated(artist_id.clone(), page, page_size),
+        ctx.core.api.fetch_artist_monthly_listeners(artist_id.clone())
     );
 
     let (mut artist, (tracks, pager)) = (
@@ -750,7 +751,7 @@ pub async fn get_artist_details(
         total_tracks: pager.total,
         albums,
         likes_count: artist.likes_count,
-        monthly_listeners: artist.ratings.map(|r| r.month),
+        monthly_listeners: listeners_res.ok().flatten(),
     };
     crate::spoof::apply_artist_details_dto(&mut dto);
 

@@ -17,6 +17,20 @@ import 'package:yayma/src/rust/api/audio_fx.dart' as rust_api;
 import 'package:yayma/src/rust/api/simple.dart';
 import 'package:yayma/src/rust/lib.dart';
 
+const _sourcePx = 48;
+
+/// Decode size for the blurred backdrop: keeps aspect ratio and caps the long
+/// edge at 2x [_sourcePx], so image codecs never allocate the full-size cover
+/// (often 1000x1000) just to shrink it to a 48px raster.
+@visibleForTesting
+ui.TargetImageSize blurredCoverDecodeSize(int width, int height) {
+  final scale = math.min(1, _sourcePx * 2 / math.max(width, height));
+  return ui.TargetImageSize(
+    width: math.max(1, (width * scale).round()),
+    height: math.max(1, (height * scale).round()),
+  );
+}
+
 /// Wraps a blurred backdrop raster so its disposal is idempotent: the LRU
 /// evictor and the fade-out timer can both decide the image is dead, but
 /// only the first call actually disposes it.
@@ -63,7 +77,6 @@ class _BlurredCoverBackgroundState extends State<BlurredCoverBackground> {
     onEvict: (_, entry) => _scheduleDispose(entry),
   );
 
-  static const _sourcePx = 48;
   static const _blurSigma = 5.0;
   static const _dimAlpha = 0.3;
   static const _crossfadeMs = 1000;
@@ -206,18 +219,25 @@ class _BlurredCoverBackgroundState extends State<BlurredCoverBackground> {
     );
   }
 
-  /// Downscale-decodes [bytes] to ~[_sourcePx], then blurs (sigma
-  /// [_blurSigma], mirrored edges) and dims it in one small offscreen pass —
-  /// both passes run once per track change and cost well under a frame.
+  /// Downscale-decodes [bytes] via [blurredCoverDecodeSize], then blurs
+  /// (sigma [_blurSigma], mirrored edges) and dims it in one small offscreen
+  /// pass — both passes run once per track change and cost well under a frame.
   static Future<ui.Image> _rasterizeBlurred(Uint8List bytes) async {
-    final codec = await ui.instantiateImageCodec(bytes);
-    final frame = await codec.getNextFrame();
-    codec.dispose();
-    final src = frame.image;
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final codec = await ui.instantiateImageCodecWithSize(
+      buffer,
+      getTargetSize: blurredCoverDecodeSize,
+    );
     try {
-      return _blurSmall(src);
+      final frame = await codec.getNextFrame();
+      final src = frame.image;
+      try {
+        return _blurSmall(src);
+      } finally {
+        src.dispose();
+      }
     } finally {
-      src.dispose();
+      codec.dispose();
     }
   }
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -98,6 +99,8 @@ Future<void> disposePlayback() async {
   userPausePending = false;
 
   playerStateSignal.value = null;
+  _lastCurrentTrack = null;
+  _lastTrackMetadata = null;
   playerProgressSignal.value = null;
   vibeTickSignal.value = F32Array26.init();
   audioQualitySignal.value = AudioQuality.normal;
@@ -254,11 +257,33 @@ final FlutterComputed<String?> currentTrackIdSignal = computed(
   options: const ComputedOptions(name: 'currentTrackIdSignal'),
 );
 
+// FFI hands over a fresh DTO (with fresh artist lists) on every state event,
+// so DTO `==` misses unchanged tracks. Reuse the previous value when fields
+// match, otherwise volume/pause ticks would notify every metadata listener.
+bool _sameTrack(SimpleTrackDto? a, SimpleTrackDto? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null) return false;
+  return a.id == b.id &&
+      a.title == b.title &&
+      a.version == b.version &&
+      listEquals(a.artists, b.artists) &&
+      a.album == b.album &&
+      a.albumId == b.albumId &&
+      a.durationMs == b.durationMs &&
+      a.coverUrl == b.coverUrl &&
+      a.isLiked == b.isLiked &&
+      a.isDisliked == b.isDisliked &&
+      a.isSpoofed == b.isSpoofed;
+}
+
+SimpleTrackDto? _lastCurrentTrack;
+
 // Signal for the current track only
-final FlutterComputed<SimpleTrackDto?> currentTrackSignal = computed(
-  () => playerStateSignal.value?.currentTrack,
-  options: const ComputedOptions(name: 'currentTrackSignal'),
-);
+final FlutterComputed<SimpleTrackDto?> currentTrackSignal = computed(() {
+  final track = playerStateSignal.value?.currentTrack;
+  if (_sameTrack(track, _lastCurrentTrack)) return _lastCurrentTrack;
+  return _lastCurrentTrack = track;
+}, options: const ComputedOptions(name: 'currentTrackSignal'));
 
 // Signal for volume only
 final FlutterComputed<int> playerVolumeSignal = computed(
@@ -349,6 +374,22 @@ final FlutterComputed<bool> isWaveActiveSignal = computed(
 );
 
 // Track metadata (static data only)
+typedef _TrackMetadata = ({
+  String? id,
+  String title,
+  String? version,
+  List<TrackArtistDto> artists,
+  String? album,
+  String? albumId,
+  String? coverUrl,
+  int durationMs,
+  String? codec,
+  int? bitrateKbps,
+  int? bitsPerSample,
+  bool isSpoofed,
+});
+_TrackMetadata? _lastTrackMetadata;
+
 final FlutterComputed<
   ({
     String? id,
@@ -374,11 +415,11 @@ trackMetadataSignal = computed(() {
   final codec = rawCodec != null && rawCodec.toLowerCase().endsWith('-mp4')
       ? rawCodec.substring(0, rawCodec.length - 4)
       : rawCodec;
-  return (
+  final next = (
     id: state?.currentTrack?.id,
     title: state?.currentTrack?.title ?? 'Тишина',
     version: state?.currentTrack?.version,
-    artists: state?.currentTrack?.artists ?? [],
+    artists: state?.currentTrack?.artists ?? <TrackArtistDto>[],
     album: state?.currentTrack?.album,
     albumId: state?.currentTrack?.albumId,
     coverUrl: state?.currentTrack?.coverUrl,
@@ -388,6 +429,23 @@ trackMetadataSignal = computed(() {
     bitsPerSample: state?.bitsPerSample,
     isSpoofed: state?.currentTrack?.isSpoofed ?? false,
   );
+  final prev = _lastTrackMetadata;
+  if (prev != null &&
+      prev.id == next.id &&
+      prev.title == next.title &&
+      prev.version == next.version &&
+      listEquals(prev.artists, next.artists) &&
+      prev.album == next.album &&
+      prev.albumId == next.albumId &&
+      prev.coverUrl == next.coverUrl &&
+      prev.durationMs == next.durationMs &&
+      prev.codec == next.codec &&
+      prev.bitrateKbps == next.bitrateKbps &&
+      prev.bitsPerSample == next.bitsPerSample &&
+      prev.isSpoofed == next.isSpoofed) {
+    return prev;
+  }
+  return _lastTrackMetadata = next;
 }, options: const ComputedOptions(name: 'trackMetadataSignal'));
 
 // Track progress (updates frequently)

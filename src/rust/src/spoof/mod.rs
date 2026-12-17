@@ -488,10 +488,6 @@ pub fn set_lite(lite: bool) {
     state().write().lite = lite;
 }
 
-pub fn is_lite() -> bool {
-    state().read().lite
-}
-
 /// Replaces the in-memory remote list. Returns false on malformed JSON
 /// (previous list stays in effect).
 fn set_remote_list_json(json: &str) -> bool {
@@ -1310,7 +1306,9 @@ mod tests {
 
     /// Guard that restores the default state on drop, so a test's SAMPLE
     /// remote list cannot leak into other tests in the same process.
-    struct TestGuard(std::sync::MutexGuard<'static, ()>);
+    struct TestGuard {
+        _guard: std::sync::MutexGuard<'static, ()>,
+    }
 
     impl Drop for TestGuard {
         fn drop(&mut self) {
@@ -1319,7 +1317,9 @@ mod tests {
     }
 
     fn lock() -> TestGuard {
-        TestGuard(TEST_LOCK.lock().expect("test lock poisoned"))
+        TestGuard {
+            _guard: TEST_LOCK.lock().expect("test lock poisoned"),
+        }
     }
 
     fn reset(enabled: bool, lite: bool, local: LocalSpoofs) {

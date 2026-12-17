@@ -3,6 +3,7 @@ use yandex_music::api::{
     album::get_album::GetAlbumOptions,
     artist::{
         get_artist::GetArtistOptions, get_artist_albums::GetArtistAlbumsOptions,
+        get_artist_brief_info::GetArtistBriefInfoOptions,
         get_artist_tracks::ArtistTracksOptions,
     },
     collection::{
@@ -74,6 +75,21 @@ impl ApiService {
     ) -> Result<yandex_music::model::artist::Artist> {
         let opts = GetArtistOptions::new(artist_id);
         Ok(self.client.get_artist(&opts).await?.artist)
+    }
+
+    /// Monthly listeners live on `brief-info` (`stats.lastMonthListeners`),
+    /// not in `artist.ratings.month`, which is the chart rating position.
+    pub async fn fetch_artist_monthly_listeners(
+        &self,
+        artist_id: String,
+    ) -> Result<Option<u32>> {
+        let opts = GetArtistBriefInfoOptions::new(artist_id);
+        Ok(self
+            .client
+            .get_artist_brief_info(&opts)
+            .await?
+            .stats
+            .map(|s| s.last_month_listeners))
     }
 
     pub async fn fetch_artist_albums(

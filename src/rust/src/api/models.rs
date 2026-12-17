@@ -518,7 +518,9 @@ impl SimpleArtistDto {
             name: artist.name.take().unwrap_or_default(),
             cover_url: format_cover(artist.cover.and_then(|mut c| c.uri.take()), "600x600"),
             likes_count: artist.likes_count,
-            monthly_listeners: artist.ratings.map(|r| r.month),
+            // `artist.ratings.month` is the chart rank, not listeners; only
+            // `brief-info` carries the real count (see ArtistDetailsDto).
+            monthly_listeners: None,
         };
         crate::spoof::apply_artist_dto(&mut dto);
         dto

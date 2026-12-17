@@ -507,10 +507,6 @@ impl AppDatabase {
         self.save_setting("equalizer", &(enabled, bands)).await
     }
 
-    pub async fn load_equalizer(&mut self) -> DbResult<Option<(bool, Vec<f32>)>> {
-        self.load_setting("equalizer").await
-    }
-
     pub async fn save_effect(&mut self, id: &str, enabled: bool, params: &[f32]) -> DbResult<()> {
         self.save_setting(&format!("effect_{}", id), &(enabled, params))
             .await

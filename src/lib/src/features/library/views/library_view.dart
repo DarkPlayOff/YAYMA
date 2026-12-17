@@ -87,15 +87,13 @@ class _LibraryViewState extends State<LibraryView>
     _tabController.addListener(() {
       if (mounted) setState(() {});
     });
-    _searchController.addListener(() {
-      if (mounted) setState(() {});
-    });
     unawaited(
       refreshLikedTracks(
         query: _searchController.text.isEmpty ? null : _searchController.text,
       ),
     );
-    unawaited(refreshPlaylists());
+    // Playlists are loaded by initLibrary at login; retry if that failed.
+    if (playlistsSignal.value.isEmpty) unawaited(refreshPlaylists());
     unawaited(refreshLikedAlbums());
     unawaited(refreshLikedArtists());
     _lastRefreshSeen = refreshRequestSignal.peek();
@@ -349,43 +347,46 @@ class _LikedTracksTabState extends State<_LikedTracksTab> {
       child: Row(
         children: [
           Expanded(
-            child: TextField(
-              controller: widget.searchController,
-              onChanged: setLibrarySearchQuery,
-              style: TextStyle(color: cs.onSurface, fontSize: 14),
-              decoration: InputDecoration(
-                hintText: 'Поиск в любимых треках...',
-                hintStyle: TextStyle(
-                  color: cs.onSurface.withValues(alpha: 0.24),
-                ),
-                prefixIcon: Icon(
-                  Icons.search,
-                  color: cs.onSurface.withValues(alpha: 0.38),
-                  size: 20,
-                ),
-                suffixIcon: widget.searchController.text.isNotEmpty
-                    ? IconButton(
-                        icon: Icon(
-                          Icons.clear,
-                          color: cs.onSurface.withValues(alpha: 0.38),
-                          size: 18,
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: widget.searchController,
+              builder: (context, value, _) => TextField(
+                controller: widget.searchController,
+                onChanged: setLibrarySearchQuery,
+                style: TextStyle(color: cs.onSurface, fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: 'Поиск в любимых треках...',
+                  hintStyle: TextStyle(
+                    color: cs.onSurface.withValues(alpha: 0.24),
+                  ),
+                  prefixIcon: Icon(
+                    Icons.search,
+                    color: cs.onSurface.withValues(alpha: 0.38),
+                    size: 20,
+                  ),
+                  suffixIcon: value.text.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: Icon(
+                            Icons.clear,
+                            color: cs.onSurface.withValues(alpha: 0.38),
+                            size: 18,
+                          ),
+                          onPressed: () {
+                            widget.searchController.clear();
+                            setLibrarySearchQuery('');
+                          },
                         ),
-                        onPressed: () {
-                          widget.searchController.clear();
-                          setLibrarySearchQuery('');
-                        },
-                      )
-                    : null,
-                filled: true,
-                fillColor: cs.onSurface.withValues(alpha: 0.05),
-                isDense: true,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
+                  filled: true,
+                  fillColor: cs.onSurface.withValues(alpha: 0.05),
+                  isDense: true,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                    borderSide: BorderSide.none,
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
                 ),
               ),
             ),

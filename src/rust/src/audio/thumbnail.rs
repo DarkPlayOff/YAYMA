@@ -20,9 +20,11 @@ use parking_lot::Mutex;
 use tokio::sync::watch;
 use windows::{
     Win32::Foundation::*, Win32::Graphics::Dwm::*, Win32::Graphics::Gdi::*,
-    Win32::Graphics::Imaging::*, Win32::System::Com::*,
-    Win32::System::Threading::GetCurrentProcessId, Win32::UI::Shell::SetWindowSubclass,
-    Win32::UI::Shell::*, Win32::UI::WindowsAndMessaging::*, core::*,
+    Win32::Graphics::Imaging::*,
+    Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PW_CLIENTONLY, PrintWindow},
+    Win32::System::Com::*, Win32::System::Threading::GetCurrentProcessId,
+    Win32::UI::Shell::SetWindowSubclass, Win32::UI::Shell::*,
+    Win32::UI::WindowsAndMessaging::*, core::*,
 };
 use yandex_music::model::track::Track;
 
@@ -39,7 +41,7 @@ const WM_APP_REMOTECALL: u32 = WM_APP + 1337;
 /// mailbox; the subclass runs it on the platform thread.
 pub const WM_APP_TASKBAR: u32 = WM_APP + 1338;
 
-/// Bitmaps DWM asked for, at most one per size (thumbnail, live preview).
+/// Thumbnail bitmaps DWM asked for, at most one per size.
 const MAX_READY_BITMAPS: usize = 4;
 /// Upper bound of the carousel's frame rate. DWM asks for frames itself, so it
 /// may well show fewer.
@@ -55,12 +57,6 @@ const COVER_RETRY_DELAY: Duration = Duration::from_secs(60);
 /// current frame itself on DWM's next pull, so the preview cannot freeze
 /// mid-animation on a thread that stopped moving.
 const RENDER_STALL_MS: u64 = 300;
-/// Frames up to this size are painted on the spot when DWM first asks for
-/// them, so the thumbnail is there the moment it appears. Anything larger is
-/// the render thread's to paint: only the live preview asks for that, and it
-/// would be a visible stall on the window's own thread.
-const SYNC_PAINT_MAX_PIXELS: u32 = 512 * 256;
-
 thread_local! {
     static WIC_FACTORY: RefCell<Option<IWICImagingFactory>> = const { RefCell::new(None) };
 }
@@ -119,22 +115,48 @@ fn frame_dirty(
 }
 
 /// Last size (packed `w << 32 | h`, 0 = never asked) DWM requested for the
-/// thumbnail and for the live preview. The render thread hands DWM a fresh
-/// copy of exactly those sizes after painting (see `push_to_dwm`): DWM does
-/// not reliably re-request after an invalidate — while the flyout is hidden
-/// the invalidation can pass unnoticed, and while it is shown with a still
-/// mouse DWM may not redraw — so a pull-only design can leave DWM showing
-/// its cached copy of an older frame indefinitely.
+/// thumbnail. The render thread hands DWM a fresh copy of exactly that size
+/// after painting (see `push_to_dwm`): DWM does not reliably re-request after
+/// an invalidate — while the flyout is hidden the invalidation can pass
+/// unnoticed, and while it is shown with a still mouse DWM may not redraw — so
+/// a pull-only design can leave DWM showing its cached copy of an older frame
+/// indefinitely.
 static LAST_THUMB_SIZE: AtomicU64 = AtomicU64::new(0);
-static LAST_LIVE_SIZE: AtomicU64 = AtomicU64::new(0);
+/// Last non-zero client size of the window, so a minimized window (whose client
+/// rect is empty) can still be given a window-sized live preview.
+static LAST_CLIENT_SIZE: AtomicU64 = AtomicU64::new(0);
 
 fn pack_size(width: u32, height: u32) -> u64 {
     ((width as u64) << 32) | height as u64
 }
 
+/// Last visible frame of the window: a minimized window has no surface left to
+/// capture, so the live preview shows this instead.
+struct WindowSnapshot {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+static LIVE_SNAPSHOT: LazyLock<Mutex<Option<WindowSnapshot>>> =
+    LazyLock::new(|| Mutex::new(None));
+static SNAPSHOT_BUSY: AtomicBool = AtomicBool::new(false);
+static SNAPSHOT_EPOCH: OnceLock<Instant> = OnceLock::new();
+static LAST_SNAPSHOT_MS: AtomicU64 = AtomicU64::new(0);
+/// Time of the last live preview request: captures started during Peek are
+/// discarded, since a window shown in Peek no longer reflects its normal
+/// content.
+static LAST_LIVE_REQUEST_MS: AtomicU64 = AtomicU64::new(0);
+/// Snapshot refreshes while the flyout is open are throttled to this interval.
+const SNAPSHOT_MIN_INTERVAL_MS: u64 = 1000;
+
+fn now_ms() -> u64 {
+    SNAPSHOT_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
 /// The carousel, shared by the feeder (tracks, play state), the render thread
 /// (decodes, samples) and the window proc (the first frame of a new size).
-/// The window's thread only ever `try_lock`s it: see `handle_iconic_request`.
+/// The window's thread only ever `try_lock`s it: see `handle_thumbnail_request`.
 static SCENE: LazyLock<Mutex<Carousel>> = LazyLock::new(|| Mutex::new(Carousel::new()));
 
 /// One bitmap per size DWM asked for, holding the latest frame.
@@ -276,6 +298,11 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
 
                 let _ = DwmSetWindowAttribute(hwnd, DWMWA_FORCE_ICONIC_REPRESENTATION, attr_ptr, 4);
                 let _ = DwmSetWindowAttribute(hwnd, DWMWA_HAS_ICONIC_BITMAP, attr_ptr, 4);
+                // The app UI is always dark; without dark mode the Aero Peek
+                // transition backdrop follows the light system theme and
+                // flashes white before the live preview bitmap arrives.
+                let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, attr_ptr, 4);
+                remember_client_size(hwnd);
                 let subclassed =
                     SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0).as_bool();
                 if !subclassed {
@@ -305,11 +332,38 @@ unsafe extern "system" fn subclass_proc(
     // message parameters for `msg`; unwritten messages fall through to
     // `DefSubclassProc`.
     unsafe {
-        if msg == WM_DWMSENDICONICTHUMBNAIL || msg == WM_DWMSENDICONICLIVEPREVIEWBITMAP {
-            return match iconic_request_size(hwnd, msg, lparam) {
-                Some((tw, th)) => handle_iconic_request(hwnd, msg, tw, th),
+        if msg == WM_DWMSENDICONICLIVEPREVIEWBITMAP {
+            return handle_live_preview_request(hwnd);
+        }
+        if msg == WM_DWMSENDICONICTHUMBNAIL {
+            return match thumbnail_request_size(lparam) {
+                Some((tw, th)) => {
+                    // Hovering the taskbar icon asks for the thumbnail before
+                    // the pointer reaches it and Peek starts: refresh the
+                    // window snapshot now so the live preview answers at once.
+                    schedule_snapshot(hwnd, false);
+                    handle_thumbnail_request(hwnd, tw, th)
+                }
                 None => DefSubclassProc(hwnd, msg, wparam, lparam),
             };
+        }
+        if msg == WM_SIZE {
+            let lp = lparam.0 as u32;
+            let (w, h) = (lp & 0xFFFF, lp >> 16);
+            if wparam.0 as u32 != SIZE_MINIMIZED && w > 0 && h > 0 {
+                LAST_CLIENT_SIZE.store(pack_size(w, h), Ordering::Relaxed);
+            }
+        } else if msg == WM_ACTIVATE
+            && (wparam.0 as u32 & 0xFFFF) == WA_INACTIVE
+        {
+            schedule_snapshot(hwnd, true);
+        } else if msg == WM_SYSCOMMAND
+            && (wparam.0 as u32 & 0xFFF0) == SC_MINIMIZE
+            && !IsIconic(hwnd).as_bool()
+        {
+            // Capture while the window still has content: a minimized window
+            // cannot be captured, and the live preview needs its last frame.
+            let _ = refresh_snapshot(hwnd);
         }
         if super::taskbar::handle_window_message(hwnd, msg, wparam, lparam) {
             LRESULT(0)
@@ -319,59 +373,38 @@ unsafe extern "system" fn subclass_proc(
     }
 }
 
-/// Bitmap size DWM asked for, clamped so a full-window live preview stays
-/// cheap. DWM scales whatever it gets to the requested box.
-///
-/// # Safety
-/// `hwnd` must be a live window of this process, called on its owning thread.
-unsafe fn iconic_request_size(hwnd: HWND, msg: u32, lparam: LPARAM) -> Option<(u32, u32)> {
-    // SAFETY: inherited from the caller (`subclass_proc`).
-    unsafe {
-        let (w, h) = if msg == WM_DWMSENDICONICTHUMBNAIL {
-            // Documented packing: width in HIWORD, height in LOWORD.
-            let lp = lparam.0 as u32;
-            (lp >> 16, lp & 0xFFFF)
-        } else {
-            let mut rc = RECT::default();
-            let _ = GetClientRect(hwnd, &mut rc);
-            (
-                u32::try_from(rc.right - rc.left).ok()?,
-                u32::try_from(rc.bottom - rc.top).ok()?,
-            )
-        };
-        if w == 0 || h == 0 {
-            return None;
-        }
-        let k = 512.0 / w.max(h) as f32;
-        if k >= 1.0 {
-            return Some((w, h));
-        }
-        Some((
-            ((w as f32 * k) as u32).max(1),
-            ((h as f32 * k) as u32).max(1),
-        ))
+/// Thumbnail size DWM asked for, clamped. DWM scales whatever it gets to the
+/// requested box.
+fn thumbnail_request_size(lparam: LPARAM) -> Option<(u32, u32)> {
+    // Documented packing: width in HIWORD, height in LOWORD.
+    let lp = lparam.0 as u32;
+    let (w, h) = (lp >> 16, lp & 0xFFFF);
+    if w == 0 || h == 0 {
+        return None;
     }
+    let k = 512.0 / w.max(h) as f32;
+    if k >= 1.0 {
+        return Some((w, h));
+    }
+    Some((
+        ((w as f32 * k) as u32).max(1),
+        ((h as f32 * k) as u32).max(1),
+    ))
 }
 
-/// Answer a DWM request for the iconic thumbnail / live preview bitmap.
+/// Answer a DWM request for the carousel thumbnail.
 ///
 /// Steady state the render thread has already painted this size, so this only
-/// hands DWM the bitmap. The first request for a thumbnail-sized frame paints
-/// it right here: leaving DWM's "loading" glass up until the render thread
-/// catches up is what a flash of it on every first hover looks like.
+/// hands DWM the bitmap. The first request for a size paints it right here so
+/// the thumbnail is there the moment it appears.
 ///
 /// This runs on the window's own thread, so it never waits: both locks are
 /// only tried. The feeder and the render thread own the carousel, and one of
 /// them holding it at this instant has to cost a frame, not the window. DWM
 /// then keeps what it has and asks again after the next `invalidate`.
-fn handle_iconic_request(hwnd: HWND, msg: u32, tw: u32, th: u32) -> LRESULT {
-    let live = msg != WM_DWMSENDICONICTHUMBNAIL;
-    if live {
-        LAST_LIVE_SIZE.store(pack_size(tw, th), Ordering::Relaxed);
-    } else {
-        LAST_THUMB_SIZE.store(pack_size(tw, th), Ordering::Relaxed);
-    }
-    tracing::debug!(live, tw, th, "thumbnail_request");
+fn handle_thumbnail_request(hwnd: HWND, tw: u32, th: u32) -> LRESULT {
+    LAST_THUMB_SIZE.store(pack_size(tw, th), Ordering::Relaxed);
+    tracing::debug!(tw, th, "thumbnail_request");
     let Some(mut ready) = READY.try_lock() else {
         tracing::debug!("thumbnail_request_ready_locked");
         return LRESULT(0);
@@ -398,7 +431,7 @@ fn handle_iconic_request(hwnd: HWND, msg: u32, tw: u32, th: u32) -> LRESULT {
                 repaint(bitmap, &scene.sample(now));
             }
         }
-        return show(hwnd, msg, bitmap);
+        return show(hwnd, bitmap);
     }
 
     let Some(mut bitmap) = create_bitmap(tw, th) else {
@@ -406,18 +439,17 @@ fn handle_iconic_request(hwnd: HWND, msg: u32, tw: u32, th: u32) -> LRESULT {
         // re-requests later; returning 0 is the documented behavior.
         return LRESULT(0);
     };
-    let painted = tw * th <= SYNC_PAINT_MAX_PIXELS
-        && match SCENE.try_lock() {
-            Some(mut scene) => {
-                let now = Instant::now();
-                scene.tidy(now);
-                repaint(&mut bitmap, &scene.sample(now));
-                true
-            }
-            None => false,
-        };
+    let painted = match SCENE.try_lock() {
+        Some(mut scene) => {
+            let now = Instant::now();
+            scene.tidy(now);
+            repaint(&mut bitmap, &scene.sample(now));
+            true
+        }
+        None => false,
+    };
     let result = if painted {
-        show(hwnd, msg, &bitmap)
+        show(hwnd, &bitmap)
     } else {
         LRESULT(0)
     };
@@ -435,11 +467,201 @@ fn handle_iconic_request(hwnd: HWND, msg: u32, tw: u32, th: u32) -> LRESULT {
     result
 }
 
-/// Hands DWM a painted bitmap, unless nothing was ever on screen: until the
+/// Remembers the window's current client size when it is not minimized.
+///
+/// # Safety
+/// `hwnd` must be a live window of this process.
+unsafe fn remember_client_size(hwnd: HWND) {
+    // SAFETY: inherited from the caller; `rc` is written by GetClientRect.
+    unsafe {
+        let mut rc = RECT::default();
+        if GetClientRect(hwnd, &mut rc).is_ok() {
+            let w = u32::try_from(rc.right - rc.left).unwrap_or(0);
+            let h = u32::try_from(rc.bottom - rc.top).unwrap_or(0);
+            if w > 0 && h > 0 {
+                LAST_CLIENT_SIZE.store(pack_size(w, h), Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+fn last_client_size() -> Option<(u32, u32)> {
+    let packed = LAST_CLIENT_SIZE.load(Ordering::Relaxed);
+    (packed != 0).then_some(((packed >> 32) as u32, packed as u32))
+}
+
+/// Captures the window's client area into a 32-bit DIB. `PW_RENDERFULLCONTENT`
+/// reads DWM's surface, so it also gets GPU-rendered Flutter content.
+///
+/// # Safety
+/// `hwnd` must be a live window of this process, called while that window is
+/// not minimized.
+unsafe fn capture_client(hwnd: HWND, width: u32, height: u32) -> Option<CachedBitmap> {
+    let bitmap = create_bitmap(width, height)?;
+    // SAFETY: `bitmap` is a DIB of `width * height` 32-bit pixels; the memory
+    // DC only selects it for the duration of `PrintWindow`.
+    unsafe {
+        let hdc = CreateCompatibleDC(None);
+        if hdc.is_invalid() {
+            return None;
+        }
+        let old = SelectObject(hdc, HGDIOBJ(bitmap.hbitmap as *mut _));
+        let ok = PrintWindow(
+            hwnd,
+            hdc,
+            PRINT_WINDOW_FLAGS(PW_CLIENTONLY.0 | PW_RENDERFULLCONTENT),
+        );
+        SelectObject(hdc, old);
+        let _ = DeleteDC(hdc);
+        if !ok.as_bool() {
+            return None;
+        }
+        let len = width as usize * height as usize * 4;
+        let pixels = std::slice::from_raw_parts_mut(bitmap.bits, len);
+        // GDI leaves the alpha byte untouched; DWM wants opaque pixels.
+        for px in pixels.as_chunks_mut::<4>().0 {
+            px[3] = 0xFF;
+        }
+        // A failed capture comes back one flat color (black or white); do not
+        // replace a good snapshot with it, and let DWM ask again instead.
+        let px = pixels.as_chunks::<4>().0;
+        let first = px.first()?;
+        if px.iter().all(|p| p[0..3] == first[0..3]) {
+            return None;
+        }
+    }
+    Some(bitmap)
+}
+
+/// Captures the window's current pixels along with a DIB holding them.
+///
+/// # Safety
+/// `hwnd` must be a live, non-minimized window of this process.
+unsafe fn capture_snapshot(hwnd: HWND) -> Option<(CachedBitmap, u32, u32, Vec<u8>)> {
+    let (w, h) = last_client_size()?;
+    // SAFETY: `hwnd` is live and non-minimized as required by `capture_client`.
+    let bitmap = unsafe { capture_client(hwnd, w, h) }?;
+    let len = w as usize * h as usize * 4;
+    // SAFETY: `bitmap.bits` addresses exactly `len` bytes of its DIB.
+    let pixels = unsafe { std::slice::from_raw_parts(bitmap.bits, len) }.to_vec();
+    Some((bitmap, w, h, pixels))
+}
+
+fn store_snapshot(width: u32, height: u32, pixels: Vec<u8>) {
+    *LIVE_SNAPSHOT.lock() = Some(WindowSnapshot {
+        width,
+        height,
+        pixels,
+    });
+    LAST_SNAPSHOT_MS.store(now_ms(), Ordering::Relaxed);
+}
+
+/// Captures the visible window and remembers it for minimized previews and
+/// instant live preview answers.
+///
+/// # Safety
+/// `hwnd` must be a live, non-minimized window of this process.
+unsafe fn refresh_snapshot(hwnd: HWND) -> Option<CachedBitmap> {
+    // SAFETY: inherited from the caller.
+    let (bitmap, w, h, pixels) = unsafe { capture_snapshot(hwnd) }?;
+    store_snapshot(w, h, pixels);
+    Some(bitmap)
+}
+
+/// Refreshes the snapshot off the window thread so a DWM request never waits
+/// for `PrintWindow`.
+///
+/// # Safety
+/// `hwnd` must be a live window of this process.
+unsafe fn schedule_snapshot(hwnd: HWND, force: bool) {
+    let now = now_ms();
+    let last = LAST_SNAPSHOT_MS.load(Ordering::Relaxed);
+    if !force && last != 0 && now.saturating_sub(last) < SNAPSHOT_MIN_INTERVAL_MS {
+        return;
+    }
+    if SNAPSHOT_BUSY.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let raw = hwnd.0 as isize;
+    let spawned = std::thread::Builder::new()
+        .name("thumbnail-snapshot".into())
+        .spawn(move || {
+            let hwnd = HWND(raw as *mut _);
+            let stamp = LAST_LIVE_REQUEST_MS.load(Ordering::Relaxed);
+            // SAFETY: `hwnd` is our live Flutter window; the worker only
+            // captures it while visible and stores a pixel copy.
+            unsafe {
+                if IsWindow(Some(hwnd)).as_bool()
+                    && !IsIconic(hwnd).as_bool()
+                    && let Some((_bitmap, w, h, pixels)) = capture_snapshot(hwnd)
+                    && LAST_LIVE_REQUEST_MS.load(Ordering::Relaxed) == stamp
+                {
+                    store_snapshot(w, h, pixels);
+                }
+            }
+            SNAPSHOT_BUSY.store(false, Ordering::Release);
+        });
+    if spawned.is_err() {
+        SNAPSHOT_BUSY.store(false, Ordering::Release);
+    }
+}
+
+fn snapshot_bitmap() -> Option<CachedBitmap> {
+    let snapshot = LIVE_SNAPSHOT.lock();
+    let snapshot = snapshot.as_ref()?;
+    let bitmap = create_bitmap(snapshot.width, snapshot.height)?;
+    let len = snapshot.pixels.len();
+    // SAFETY: `bitmap.bits` addresses exactly `len` bytes for its DIB, and the
+    // snapshot pixels were copied from a DIB of the same size.
+    unsafe {
+        std::ptr::copy_nonoverlapping(snapshot.pixels.as_ptr(), bitmap.bits, len);
+    }
+    Some(bitmap)
+}
+
+/// Answer DWM's live preview (Peek) request with the actual app window instead
+/// of the carousel. DWM shows a blank placeholder if the answer is late, so
+/// the cached snapshot is returned at once and not replaced mid-Peek; only
+/// if none exists yet is the first one taken synchronously.
+fn handle_live_preview_request(hwnd: HWND) -> LRESULT {
+    LAST_LIVE_REQUEST_MS.store(now_ms(), Ordering::Relaxed);
+    // SAFETY: DWM sends this on the live window's owning thread; `IsIconic`
+    // and the capture helpers only touch this live window.
+    let minimized = unsafe { IsIconic(hwnd).as_bool() };
+    let bitmap = match snapshot_bitmap() {
+        Some(bitmap) => bitmap,
+        None if !minimized => {
+            // SAFETY: this DWM request carries the visible live window; the
+            // window's thread is the caller.
+            let captured = unsafe {
+                remember_client_size(hwnd);
+                refresh_snapshot(hwnd)
+            };
+            let Some(bitmap) = captured else {
+                tracing::debug!(minimized, "thumbnail_live_preview_unavailable");
+                return LRESULT(0);
+            };
+            bitmap
+        }
+        None => {
+            tracing::debug!(minimized, "thumbnail_live_preview_unavailable");
+            return LRESULT(0);
+        }
+    };
+    tracing::debug!(
+        minimized,
+        width = bitmap.width,
+        height = bitmap.height,
+        "thumbnail_live_preview"
+    );
+    set_iconic_bitmap(hwnd, WM_DWMSENDICONICLIVEPREVIEWBITMAP, &bitmap)
+}
+
+/// Hands DWM a painted thumbnail, unless nothing was ever on screen: until the
 /// first track DWM keeps its own placeholder, as it always did.
-fn show(hwnd: HWND, msg: u32, bitmap: &CachedBitmap) -> LRESULT {
+fn show(hwnd: HWND, bitmap: &CachedBitmap) -> LRESULT {
     if SHOWN.load(Ordering::SeqCst) {
-        set_iconic_bitmap(hwnd, msg, bitmap)
+        set_iconic_bitmap(hwnd, WM_DWMSENDICONICTHUMBNAIL, bitmap)
     } else {
         LRESULT(0)
     }
@@ -447,9 +669,10 @@ fn show(hwnd: HWND, msg: u32, bitmap: &CachedBitmap) -> LRESULT {
 
 fn set_iconic_bitmap(hwnd: HWND, msg: u32, bitmap: &CachedBitmap) -> LRESULT {
     // SAFETY: `hwnd` is the live Flutter window (from a DWM request or
-    // `MAIN_HWND`), and `bitmap` is owned by `READY`, whose lock every
-    // caller holds across this call, so DWM reads pixels nothing else is
-    // writing. DWM copies the bitmap, so it stays valid after the lock drops.
+    // `MAIN_HWND`), and `bitmap` is not being written while DWM reads it
+    // (`READY` is locked across thumbnail calls; live preview bitmaps are
+    // local to the window thread). DWM copies the bitmap, so it stays valid
+    // after the call returns.
     unsafe {
         let hbitmap = HBITMAP(bitmap.hbitmap as *mut _);
         let result = if msg == WM_DWMSENDICONICTHUMBNAIL {
@@ -465,10 +688,9 @@ fn set_iconic_bitmap(hwnd: HWND, msg: u32, bitmap: &CachedBitmap) -> LRESULT {
 }
 
 /// Hands DWM a freshly painted bitmap without waiting for it to pull: if
-/// this size is the one DWM last asked for (thumbnail or live preview),
-/// set it proactively so DWM's cached copy moves with the carousel even
-/// between its own redraws. Caller holds `READY`, as `set_iconic_bitmap`
-/// requires.
+/// this size is the one DWM last asked for, set it proactively so DWM's
+/// cached copy moves with the carousel even between its own redraws. Caller
+/// holds `READY`, as `set_iconic_bitmap` requires.
 fn push_to_dwm(bitmap: &CachedBitmap, width: u32, height: u32) {
     if !SHOWN.load(Ordering::SeqCst) {
         return;
@@ -477,13 +699,9 @@ fn push_to_dwm(bitmap: &CachedBitmap, width: u32, height: u32) {
     if raw == 0 {
         return;
     }
-    let packed = pack_size(width, height);
-    let hwnd = HWND(raw as *mut _);
-    if LAST_THUMB_SIZE.load(Ordering::Relaxed) == packed {
+    if LAST_THUMB_SIZE.load(Ordering::Relaxed) == pack_size(width, height) {
+        let hwnd = HWND(raw as *mut _);
         set_iconic_bitmap(hwnd, WM_DWMSENDICONICTHUMBNAIL, bitmap);
-    }
-    if LAST_LIVE_SIZE.load(Ordering::Relaxed) == packed {
-        set_iconic_bitmap(hwnd, WM_DWMSENDICONICLIVEPREVIEWBITMAP, bitmap);
     }
 }
 

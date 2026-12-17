@@ -10,11 +10,6 @@
 //!   SHA256 `D2:6D:…:CF:31`, valid through 2032-02-27).
 //!   Cross-check with https://www.gosuslugi.ru/crt.
 //!
-//! Deliberately NOT bundled: the APK's `YandexInternalRootCA` (internal
-//! corporate CA, never chains public music endpoints) and `TCI ECDSA ROOT A1`
-//! (no whitelist scenario terminates there) — extra roots are extra trust
-//! surface with zero benefit.
-//!
 //! This root is attached to clients that routinely talk to Yandex hosts
 //! (API, streaming CDN, cover art via `HttpCache`). Third-party clients
 //! (lyrics providers, GitHub update checks) keep the default verifier, so
