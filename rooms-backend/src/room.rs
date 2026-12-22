@@ -430,10 +430,15 @@ impl Registry {
         let is_host = !host_token.is_empty() && host_token == room.host_token;
         // The host may reconnect into a full room: its stale socket is one of
         // the members, and the reclaim below evicts it. Refusing here would
-        // lock the host out of its own room until that socket disappears. If
-        // the old socket is already gone, the room may sit one member over
-        // the cap; a room without its host is useless.
-        if !is_host && room.members.len() >= MAX_MEMBERS {
+        // lock the host out of its own room until that socket disappears.
+        // While the host is gone, listeners stop one short of the cap so the
+        // reclaiming host always fits inside `MAX_MEMBERS`.
+        let member_cap = if room.host_conn.is_none() {
+            MAX_MEMBERS - 1
+        } else {
+            MAX_MEMBERS
+        };
+        if !is_host && room.members.len() >= member_cap {
             return (JoinOutcome::Full, out);
         }
         let conn = room.next_member_id;
@@ -573,8 +578,13 @@ impl Registry {
         // A resent snapshot changes nothing; do not pay 15 copies for it.
         if let Some(prev) = &room.snapshot
             && prev.track_id == state.track_id
+            && prev.title == state.title
+            && prev.artists == state.artists
+            && prev.duration_ms == state.duration_ms
             && prev.playing == state.playing
             && prev.position_ms == state.position_ms
+            && prev.fade_ms == state.fade_ms
+            && prev.repeat_single == state.repeat_single
         {
             return (true, out);
         }
@@ -934,7 +944,7 @@ pub fn normalize_code(raw: &str) -> String {
 
 fn sanitize(state: TrackState) -> TrackState {
     TrackState {
-        track_id: printable(&state.track_id, 128),
+        track_id: sanitize_track_id(&state.track_id, 128),
         title: printable(&state.title, 200),
         artists: printable(&state.artists, 200),
         duration_ms: state.duration_ms.min(24 * 60 * 60 * 1000),
@@ -956,7 +966,7 @@ fn sanitize_item(item: QueueItem) -> QueueItem {
         // ellipsised line, and a 26-item window at these byte caps stays under
         // the 16 KiB inbound cap even when every character is CJK or a quote
         // (which JSON escapes to two bytes).
-        track_id: printable_bytes(&item.track_id, MAX_TRACK_ID_BYTES),
+        track_id: sanitize_track_id(&item.track_id, MAX_TRACK_ID_BYTES),
         title: printable_bytes(&item.title, 64),
         artists: printable_bytes(&item.artists, 64),
         duration_ms: item.duration_ms.min(24 * 60 * 60 * 1000),
@@ -979,10 +989,10 @@ fn sanitize_op(op: QueueOp) -> QueueOp {
             item: sanitize_item(item),
         },
         QueueOp::Remove { track_id } => QueueOp::Remove {
-            track_id: printable_bytes(&track_id, MAX_TRACK_ID_BYTES),
+            track_id: sanitize_track_id(&track_id, MAX_TRACK_ID_BYTES),
         },
         QueueOp::Move { track_id, to } => QueueOp::Move {
-            track_id: printable_bytes(&track_id, MAX_TRACK_ID_BYTES),
+            track_id: sanitize_track_id(&track_id, MAX_TRACK_ID_BYTES),
             to,
         },
     }
@@ -1010,6 +1020,18 @@ pub fn printable(raw: &str, max: usize) -> String {
         })
         .take(max)
         .collect()
+}
+
+/// Track ids are used as path/query components by clients, so only a safe
+/// ASCII charset survives and traversal-like ids are dropped rather than
+/// filtered into something else.
+fn sanitize_track_id(raw: &str, max_bytes: usize) -> String {
+    let id = printable_bytes(raw, max_bytes);
+    let safe = id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b':' | b'.'))
+        && !id.contains("..");
+    if safe { id } else { String::new() }
 }
 
 /// [`printable`] capped in UTF-8 bytes. A queue frame's size is bytes, not

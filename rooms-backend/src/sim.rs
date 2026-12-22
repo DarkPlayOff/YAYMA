@@ -370,6 +370,40 @@ async fn a_burst_ends_on_the_latest_state_not_on_every_frame() {
     assert_eq!(last, 9_000, "the deferred frame carries the final position");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn binary_frames_spend_the_frame_budget() {
+    let sim = start().await;
+    let mut guest = Guest::connect(&sim, hello("", "Хозяин", "")).await;
+    guest.expect("joined").await;
+
+    for _ in 0..(super::MAX_FRAMES_PER_SEC + 8) {
+        let sent = guest
+            .ws
+            .send(tokio_tungstenite::tungstenite::Message::Binary(
+                vec![1u8; 8].into(),
+            ))
+            .await;
+        if sent.is_err() {
+            break;
+        }
+    }
+
+    let closed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match guest.ws.next().await {
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None => {
+                    break true;
+                }
+                Some(Ok(_)) => {}
+                Some(Err(_)) => break true,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+    assert!(closed, "binary frames must not bypass the frame budget");
+}
+
 /// The frames the sim builds must be the ones the server parses, or the test
 /// would be asserting against its own typo.
 #[test]

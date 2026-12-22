@@ -27,6 +27,22 @@ mod uploads;
 // the watchdog would kick in, giving a real `Event::Error` instead of an unexplained pause.
 const FILE_INFO_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Redirect policy for requests to untrusted hosts (spoof audio/covers,
+/// third-party downloads). Every hop must stay HTTPS and resolve to a
+/// literal public address, so a public URL cannot bounce into localhost/LAN.
+pub(crate) fn public_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        if crate::util::hosts::is_public_url(attempt.url().as_str()) {
+            attempt.follow()
+        } else {
+            attempt.error("blocked redirect to non-https or non-public destination")
+        }
+    })
+}
+
 /// A finished HTTP response whose body was never read, boxed as the error of
 /// [`send_with_retry`]. Carries the host so the `AppError` conversion can tell
 /// a real auth-API 401 from a stale signed CDN link.
@@ -156,6 +172,7 @@ impl ApiService {
             .connect_timeout(FILE_INFO_REQUEST_TIMEOUT)
             .read_timeout(FILE_INFO_REQUEST_TIMEOUT)
             .brotli(true)
+            .redirect(public_redirect_policy())
             .build()?;
 
         let client = Arc::new(YandexMusicClient::from_client(http_client.clone()));
@@ -231,5 +248,45 @@ impl ApiService {
             .into_iter()
             .next()
             .ok_or_else(|| "Not found".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn redirect_policy_rejects_private_https_hop() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut buf = [0u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: https://192.168.1.10/secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+        });
+
+        let client = reqwest::Client::builder()
+            .redirect(public_redirect_policy())
+            .build()
+            .expect("client");
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.get(format!("http://{addr}/start")).send(),
+        )
+        .await
+        .expect("redirect should not hang");
+        let err = result.expect_err("private redirect must be rejected");
+        assert!(
+            err.is_redirect() || err.to_string().contains("redirect"),
+            "unexpected error: {err}"
+        );
+        server.await.expect("server task");
     }
 }

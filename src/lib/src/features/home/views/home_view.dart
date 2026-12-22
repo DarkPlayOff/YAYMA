@@ -638,14 +638,12 @@ class _HomeMainControls extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.volume_down, color: onSurfaceVariant, size: 18),
+            CommonVolumeButton(size: 24, color: onSurfaceVariant),
             const SizedBox(width: 12),
             CommonVolumeSlider(
               width: small ? 180 : 240,
               activeColor: accentColor,
             ),
-            const SizedBox(width: 12),
-            Icon(Icons.volume_up, color: onSurfaceVariant, size: 18),
             const SizedBox(width: 8),
             // Sound settings (quality + output device) before the volume.
             const CommonQualitySelector(),

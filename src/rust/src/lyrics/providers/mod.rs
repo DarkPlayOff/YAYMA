@@ -216,6 +216,7 @@ mod live {
                 }
                 _ => unreachable!(),
             }
+            .unwrap_or_else(|_| panic!("{name} request failed"))
             .unwrap_or_else(|| panic!("{name} returned no lyrics"));
             texts.push(lines[0].text.clone());
         }
@@ -240,6 +241,7 @@ mod live {
             assert!(
                 lrcmux::get_lyrics("Zzqq Nope", "Nobody", 200, None)
                     .await
+                    .expect("lrcmux request failed")
                     .is_none()
             );
         });

@@ -19,6 +19,23 @@ pub struct AppDatabase {
     conn: Connection,
 }
 
+#[cfg(unix)]
+fn restrict_db_permissions(db_path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut paths = vec![db_path.to_path_buf()];
+    for suffix in ["-wal", "-shm"] {
+        let mut p = db_path.as_os_str().to_os_string();
+        p.push(suffix);
+        paths.push(PathBuf::from(p));
+    }
+    for p in paths {
+        if p.exists() {
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct TrackMetadata {
     pub id: String,
@@ -136,6 +153,8 @@ impl AppDatabase {
             for idx in DROP_INDEXES {
                 conn.execute(idx, [])?;
             }
+            #[cfg(unix)]
+            restrict_db_permissions(&db_path)?;
 
             Ok(Self { conn })
         })
@@ -650,4 +669,64 @@ mod tests {
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "yayma-db-{name}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock after unix epoch")
+                .as_nanos()
+        ))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn prune_expired_removes_only_expired_rows() {
+        let dir = temp_dir("prune-expired");
+        let mut db = AppDatabase::init(Some(dir.clone())).await.expect("init db");
+        let now = chrono::Utc::now().timestamp();
+        db.conn
+            .execute(
+                "INSERT INTO cache_metadata
+                 (url, file_path, size, last_access_at, created_at, expires_at)
+                 VALUES ('old', '/tmp/old', 1, ?1, ?1, ?2),
+                        ('fresh', '/tmp/fresh', 1, ?1, ?1, ?3)",
+                params![now, now - 10, now + 1000],
+            )
+            .expect("seed cache metadata");
+
+        let removed = db.prune_expired().await.expect("prune expired");
+        assert_eq!(removed, vec!["/tmp/old".to_string()]);
+        assert!(
+            db.get_cache_metadata("old").await.expect("query old").is_none()
+        );
+        assert!(
+            db.get_cache_metadata("fresh")
+                .await
+                .expect("query fresh")
+                .is_some()
+        );
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn db_file_permissions_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("permissions");
+        let db = AppDatabase::init(Some(dir.clone())).await.expect("init db");
+        let mode = std::fs::metadata(dir.join("yamusic_v2.db"))
+            .expect("db metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

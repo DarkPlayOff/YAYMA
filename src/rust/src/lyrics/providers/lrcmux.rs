@@ -103,7 +103,7 @@ pub async fn get_lyrics(
     artist: &str,
     duration: i32,
     album: Option<&str>,
-) -> Option<Vec<ParsedLine>> {
+) -> Result<Option<Vec<ParsedLine>>, ()> {
     let mut req = CLIENT
         .get(format!("{BASE_URL}/get"))
         .header("User-Agent", USER_AGENT)
@@ -117,12 +117,16 @@ pub async fn get_lyrics(
         req = req.query(&[("album", album)]);
     }
 
-    let resp = req.send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
+    let resp = req.send().await.map_err(|_| ())?;
+    // 404 is the provider's normal "no lyrics for this track", not a failure.
+    if matches!(resp.status(), reqwest::StatusCode::NOT_FOUND) {
+        return Ok(None);
     }
-    let parsed: LyricsResponse = resp.json().await.ok()?;
-    convert(parsed)
+    if !resp.status().is_success() {
+        return Err(());
+    }
+    let parsed: LyricsResponse = resp.json().await.map_err(|_| ())?;
+    Ok(convert(parsed))
 }
 
 #[cfg(test)]

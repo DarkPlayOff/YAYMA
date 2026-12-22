@@ -449,7 +449,12 @@ async fn handle_socket(state: Arc<AppState>, socket: WebSocket) {
             }
         };
         match received {
-            Some(Ok(Message::Text(text))) => {
+            Some(Ok(Message::Close(_))) | None => break,
+            Some(Err(error)) => {
+                warn!(%error, "room socket read failed");
+                break;
+            }
+            Some(Ok(message)) => {
                 if window.elapsed() >= Duration::from_secs(1) {
                     window = Instant::now();
                     frames = 0;
@@ -460,6 +465,12 @@ async fn handle_socket(state: Arc<AppState>, socket: WebSocket) {
                     warn!(conn, "client exceeded the frame budget");
                     break;
                 }
+                // Only text frames carry protocol messages; binary and
+                // WebSocket control frames still spend the same budget so
+                // they cannot bypass it.
+                let Message::Text(text) = message else {
+                    continue;
+                };
                 match serde_json::from_str::<ClientMsg>(&text) {
                     Ok(ClientMsg::Control { state: track }) => {
                         controls += 1;
@@ -570,12 +581,6 @@ async fn handle_socket(state: Arc<AppState>, socket: WebSocket) {
                     }
                 }
             }
-            Some(Ok(Message::Close(_))) | None => break,
-            Some(Err(error)) => {
-                warn!(%error, "room socket read failed");
-                break;
-            }
-            _ => {}
         }
     }
 

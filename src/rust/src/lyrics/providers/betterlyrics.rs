@@ -16,7 +16,7 @@ async fn fetch_ttml(
     title: &str,
     duration: i32,
     album: Option<&str>,
-) -> Option<String> {
+) -> Result<Option<String>, ()> {
     let mut req = CLIENT
         .get(format!("{BASE_URL}/getLyrics"))
         .query(&[("s", title), ("a", artist)]);
@@ -29,11 +29,18 @@ async fn fetch_ttml(
         req = req.query(&[("al", album)]);
     }
 
-    let resp = req.send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
+    let resp = req.send().await.map_err(|_| ())?;
+    // 404 is the provider's normal "no lyrics for this track", not a failure.
+    if matches!(resp.status(), reqwest::StatusCode::NOT_FOUND) {
+        return Ok(None);
     }
-    resp.json::<TtmlResponse>().await.ok().map(|r| r.ttml)
+    if !resp.status().is_success() {
+        return Err(());
+    }
+    resp.json::<TtmlResponse>()
+        .await
+        .map(|r| Some(r.ttml))
+        .map_err(|_| ())
 }
 
 pub async fn get_lyrics(
@@ -41,12 +48,10 @@ pub async fn get_lyrics(
     artist: &str,
     duration: i32,
     album: Option<&str>,
-) -> Option<Vec<ParsedLine>> {
-    let raw_ttml = fetch_ttml(artist, title, duration, album).await?;
+) -> Result<Option<Vec<ParsedLine>>, ()> {
+    let Some(raw_ttml) = fetch_ttml(artist, title, duration, album).await? else {
+        return Ok(None);
+    };
     let parsed = ttml::parse_ttml(&raw_ttml);
-    if parsed.is_empty() {
-        None
-    } else {
-        Some(parsed)
-    }
+    Ok((!parsed.is_empty()).then_some(parsed))
 }

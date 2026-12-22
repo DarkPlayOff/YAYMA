@@ -94,6 +94,13 @@ FutureSignal<LyricsResult> lyricsSignal(String trackId) {
     try {
       final result = await getLyrics(ctx: ctx, trackId: trackId);
       if (result == null) return LyricsResult([], '');
+      // Rust returns an empty provider name for a transient transport/provider
+      // failure (as opposed to null for genuine no-lyrics/instrumental), so
+      // record the retry TTL while keeping the same empty UI state.
+      if (result.providerName.isEmpty) {
+        _lyricsFailedAt[trackId] = DateTime.now();
+        return LyricsResult([], '');
+      }
       return LyricsResult(_toLyricItems(result.timeline), result.providerName);
     } on Object {
       _lyricsFailedAt[trackId] = DateTime.now();

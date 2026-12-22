@@ -705,7 +705,7 @@ pub(crate) fn track_dto_matches_query(dto: &SimpleTrackDto, query_lower: &str) -
 /// Unified track-DTO source: DB metadata first, missing ids topped up via
 /// `fetch_tracks` in 50-chunks (saved back to DB), liked/disliked flags from
 /// the current `LikedCache` snapshot. Output order == input `track_ids`
-/// order; ids with no metadata anywhere are skipped.
+/// order (duplicates preserved); ids with no metadata anywhere are skipped.
 pub(crate) async fn build_track_dtos(
     ctx: &AppContext,
     track_ids: Vec<String>,
@@ -729,13 +729,15 @@ pub(crate) async fn build_track_dtos(
         }
     }
 
-    // 2. Fetch missing metadata if any
+    // 2. Fetch missing metadata if any (deduped so repeated ids fetch once)
+    let mut seen_missing = foldhash::HashSet::default();
     let missing_ids: Vec<String> = base_ids
         .iter()
         .filter(|id| match metadata_map.get(*id) {
             None => true,
             Some(m) => m.artists.is_empty() || m.artists.iter().any(|a| a.id.is_empty()),
         })
+        .filter(|id| seen_missing.insert((*id).clone()))
         .cloned()
         .collect();
 
@@ -744,10 +746,19 @@ pub(crate) async fn build_track_dtos(
     // 3. Build DTOs in the caller's order (`base_ids` are already normalized,
     // so the snapshot lookup is a plain `contains`).
     let (liked_set, disliked_set) = ctx.audio.state.read().await.liked.snapshot();
+    dtos_from_metadata(base_ids, &metadata_map, &liked_set, &disliked_set)
+}
+
+fn dtos_from_metadata(
+    base_ids: Vec<String>,
+    metadata_map: &foldhash::HashMap<String, crate::storage::db::TrackMetadata>,
+    liked_set: &foldhash::HashSet<String>,
+    disliked_set: &foldhash::HashSet<String>,
+) -> Vec<SimpleTrackDto> {
     base_ids
         .into_iter()
         .filter_map(|id| {
-            metadata_map.remove(&id).map(|m| {
+            metadata_map.get(&id).cloned().map(|m| {
                 let is_liked = liked_set.contains(&id);
                 let is_disliked = disliked_set.contains(&id);
                 metadata_to_dto(m, is_liked, is_disliked)
@@ -926,5 +937,38 @@ pub async fn liked_tracks_stream(
         if changed_rx.changed().await.is_err() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn metadata(id: &str, title: &str) -> crate::storage::db::TrackMetadata {
+        crate::storage::db::TrackMetadata {
+            id: id.to_string(),
+            title: title.to_string(),
+            version: None,
+            artists: Vec::new(),
+            album: None,
+            album_id: None,
+            cover_url: None,
+            duration_ms: 0,
+        }
+    }
+
+    #[test]
+    fn dtos_from_metadata_preserves_duplicate_ids_in_order() {
+        let mut map = foldhash::HashMap::default();
+        map.insert("a".to_string(), metadata("a", "A"));
+        map.insert("b".to_string(), metadata("b", "B"));
+        let mut liked = foldhash::HashSet::default();
+        liked.insert("a".to_string());
+
+        let ids = vec!["b".to_string(), "a".to_string(), "b".to_string()];
+        let dtos = dtos_from_metadata(ids, &map, &liked, &foldhash::HashSet::default());
+
+        let got: Vec<(&str, bool)> = dtos.iter().map(|d| (d.id.as_str(), d.is_liked)).collect();
+        assert_eq!(got, vec![("b", false), ("a", true), ("b", false)]);
     }
 }

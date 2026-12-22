@@ -217,7 +217,12 @@ pub fn spawn_cache_worker(ctx: AppContext, mut shutdown_rx: watch::Receiver<bool
                 _ = interval.tick() => {
                     let cache = &ctx.core.http_cache;
                     // Prune to 512 MB
-                    let _ = cache.prune(1024 * 1024 * 512).await;
+                    if let Err(e) = cache.prune(1024 * 1024 * 512).await {
+                        tracing::warn!(error = ?e, "prune_cache_failed");
+                    }
+                    if let Err(e) = cache.prune_expired().await {
+                        tracing::warn!(error = ?e, "prune_expired_cache_failed");
+                    }
                 }
                 _ = shutdown_rx.changed() => {
                     if *shutdown_rx.borrow() { break; }

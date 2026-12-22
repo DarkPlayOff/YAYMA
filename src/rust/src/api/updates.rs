@@ -45,7 +45,11 @@ fn is_newer_version(current: &str, latest: &str) -> bool {
 }
 
 pub async fn check_for_updates() -> Option<AppUpdateInfoDto> {
-    let client = match reqwest::Client::builder().user_agent("yayma-app").build() {
+    let client = match reqwest::Client::builder()
+        .user_agent("yayma-app")
+        .redirect(crate::http::public_redirect_policy())
+        .build()
+    {
         Ok(client) => client,
         Err(e) => {
             tracing::warn!(error = %e, "update_check_client_failed");

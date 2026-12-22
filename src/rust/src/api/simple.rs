@@ -458,19 +458,21 @@ pub async fn set_entity_spoof(
             tokio::fs::create_dir_all(&dir)
                 .await
                 .map_err(|e| AppError::Unknown(e.to_string()))?;
-            let ext = src
+            let raw_ext = src
                 .extension()
                 .and_then(|e| e.to_str())
                 .unwrap_or("mp3")
                 .to_ascii_lowercase();
+            let ext = crate::storage::cache::safe_filename_component(&raw_ext, "mp3");
             // Unique destination name: copying straight over the live path
             // would truncate the file the player may currently be reading
             // (and a failed copy would destroy the previous replacement).
+            let safe_id = crate::storage::cache::safe_filename_component(&id, "invalid");
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0);
-            let dest = dir.join(format!("track_{id}_{stamp}.{ext}"));
+            let dest = dir.join(format!("track_{safe_id}_{stamp}.{ext}"));
             if let Err(e) = tokio::fs::copy(&src, &dest).await {
                 let _ = tokio::fs::remove_file(&dest).await;
                 return Err(AppError::Unknown(e.to_string()));

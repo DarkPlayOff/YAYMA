@@ -162,6 +162,7 @@ impl StreamManager {
             .pool_idle_timeout(std::time::Duration::from_secs(60))
             .connect_timeout(std::time::Duration::from_secs(10))
             .read_timeout(std::time::Duration::from_secs(10))
+            .redirect(crate::http::public_redirect_policy())
             .build()
             .unwrap_or_default();
 

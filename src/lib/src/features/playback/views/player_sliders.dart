@@ -8,6 +8,102 @@ import 'package:yayma/src/features/core/views/widgets/common_ui.dart'
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 
+int _lastAudibleVolume = 100;
+
+class CommonVolumeButton extends StatefulWidget {
+  final double size;
+  final Color? color;
+  const CommonVolumeButton({super.key, this.size = 24, this.color});
+
+  @override
+  State<CommonVolumeButton> createState() => _CommonVolumeButtonState();
+}
+
+class _CommonVolumeButtonState extends State<CommonVolumeButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final fallbackColor =
+        widget.color ?? Theme.of(context).colorScheme.onSurfaceVariant;
+    return SignalBuilder(
+      builder: (context) {
+        final volume = playerVolumeSignal();
+        final level = volume <= 0
+            ? 0
+            : volume < 34
+            ? 1
+            : volume < 67
+            ? 2
+            : 3;
+        final muted = volume <= 0;
+        void toggle() {
+          if (!muted) {
+            _lastAudibleVolume = volume;
+            unawaited(PlaybackController.changeVolume(0));
+          } else {
+            unawaited(
+              PlaybackController.changeVolume(
+                _lastAudibleVolume.clamp(1, 100),
+              ),
+            );
+          }
+        }
+
+        return MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          cursor: SystemMouseCursors.click,
+          child: Semantics(
+            button: true,
+            label: muted ? 'Включить звук' : 'Заглушить',
+            onTap: toggle,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: toggle,
+              child: SizedBox(
+                width: widget.size + 12,
+                height: widget.size + 12,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    // Same hover backdrop as the neighbouring IconButtons
+                    // (theme radius 14, M3 hover at 8% opacity).
+                    color: _hovered
+                        ? fallbackColor.withValues(alpha: 0.08)
+                        : null,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Center(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      transitionBuilder: (child, animation) => ScaleTransition(
+                        scale: animation,
+                        child: FadeTransition(opacity: animation, child: child),
+                      ),
+                      child: Icon(
+                        muted
+                            ? Icons.volume_off_rounded
+                            : volume < 34
+                            ? Icons.volume_mute_rounded
+                            : volume < 67
+                            ? Icons.volume_down_rounded
+                            : Icons.volume_up_rounded,
+                        key: ValueKey(level),
+                        size: widget.size,
+                        color: fallbackColor,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class CommonVolumeSlider extends StatefulWidget {
   final double width;
   final Color? activeColor;
@@ -41,6 +137,7 @@ class _CommonVolumeSliderState extends State<CommonVolumeSlider> {
               ).colorScheme.onSurface.withValues(alpha: 0.15),
             ),
             onChanged: (val) {
+              if (val > 0) _lastAudibleVolume = val.toInt();
               setState(() => _dragVolume = val);
               unawaited(PlaybackController.changeVolume(val.toInt()));
             },

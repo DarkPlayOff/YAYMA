@@ -13,6 +13,25 @@ use tokio::fs;
 use tokio::sync::Mutex;
 use tokio::sync::broadcast;
 
+/// Turns an untrusted id into one safe file-name component. Used anywhere a
+/// track id from an external source (room host, catalogue) becomes a path, so
+/// lookup and delete always resolve to the same file inside the base dir.
+pub(crate) fn safe_filename_component(value: &str, fallback: &str) -> String {
+    let sanitized: String = value
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | '?' | '*' | '"' | '<' | '>' | '|' | ':' | '\0' => '_',
+            _ => c,
+        })
+        .collect();
+    let sanitized = sanitized.trim().trim_matches('.');
+    if sanitized.is_empty() {
+        fallback.to_string()
+    } else {
+        sanitized.to_string()
+    }
+}
+
 /// How long a follower waits for the download it joined, and how long the
 /// downloader itself may run. The follower's budget is longer on purpose: it
 /// also has to cover the downloader's own timeout.
@@ -133,6 +152,7 @@ impl HttpCache {
             .user_agent(USER_AGENT)
             .pool_max_idle_per_host(5)
             .timeout(std::time::Duration::from_secs(30))
+            .redirect(crate::http::public_redirect_policy())
             .build()
             .unwrap_or_default();
 
@@ -220,11 +240,12 @@ impl HttpCache {
 
         let path_only = url.split('?').next().unwrap_or(url);
         let last_segment = path_only.rsplit('/').next().unwrap_or("");
-        let extension = if last_segment.contains('.') {
+        let raw_extension = if last_segment.contains('.') {
             last_segment.rsplit('.').next().unwrap_or("bin")
         } else {
             "bin"
         };
+        let extension = safe_filename_component(raw_extension, "bin");
 
         let file_path = self.cache_dir.join(format!("{}.{}", filename, extension));
         let part_path = self
@@ -386,11 +407,16 @@ impl TrackCache {
         }
     }
 
+    fn track_file(&self, track_id: &str, ext: &str) -> PathBuf {
+        let safe_id = safe_filename_component(track_id, "invalid");
+        self.cache_dir.join(format!("{safe_id}.{ext}"))
+    }
+
     pub fn get_track_file(&self, track_id: &str) -> Option<(PathBuf, String)> {
         // Try to find the file with any supported extension.
         // Skips empty/corrupt downloads, matching `get_all_track_ids`.
         for (ext, codec) in SUPPORTED_TRACK_EXTS {
-            let path = self.cache_dir.join(format!("{}.{}", track_id, ext));
+            let path = self.track_file(track_id, ext);
             if path.exists()
                 && let Ok(meta) = std::fs::metadata(&path)
                 && meta.len() > 0
@@ -476,20 +502,69 @@ impl TrackCache {
     pub async fn delete_track(&self, track_id: &str) -> Result<(), std::io::Error> {
         // Delete the track file (final + stale partials)
         for (ext, _) in SUPPORTED_TRACK_EXTS {
-            let path = self.cache_dir.join(format!("{}.{}", track_id, ext));
+            let path = self.track_file(track_id, ext);
             if path.exists() {
                 let _ = fs::remove_file(path).await;
             }
-            let part = self.cache_dir.join(format!("{}.{}.part", track_id, ext));
+            let part = self.track_file(track_id, &format!("{ext}.part"));
             if part.exists() {
                 let _ = fs::remove_file(part).await;
             }
         }
         // Legacy `.aac` files never matched get_track_file — clean them too.
-        let legacy = self.cache_dir.join(format!("{}.aac", track_id));
+        let legacy = self.track_file(track_id, "aac");
         if legacy.exists() {
             let _ = fs::remove_file(legacy).await;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "yayma-cache-test-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[tokio::test]
+    async fn track_paths_are_sanitized_and_consistent() {
+        let dir = temp_dir();
+        let cache = TrackCache::new(Some(dir.clone()));
+        cache.init().await.expect("init cache");
+
+        // Normal ids keep the historical file name.
+        let normal = cache.get_cache_dir().join("123.flac");
+        std::fs::write(&normal, b"fLaC").expect("write");
+        assert!(cache.get_track_file("123").is_some());
+
+        // A hostile id with a separator maps to a single safe component and
+        // is still found/deleted consistently.
+        let safe = safe_filename_component("a/b", "invalid");
+        assert!(!safe.contains(['/', '\\']));
+        let hostile = cache.get_cache_dir().join(format!("{safe}.mp3"));
+        std::fs::write(&hostile, b"mp3").expect("write");
+        assert_eq!(
+            cache.get_track_file("a/b").map(|(p, _)| p),
+            Some(hostile.clone())
+        );
+        cache.delete_track("a/b").await.expect("delete");
+        assert!(!hostile.exists());
+
+        // Traversal cannot reach a file outside the cache dir.
+        let outside = dir.join("outside.flac");
+        std::fs::write(&outside, b"fLaC").expect("write");
+        assert!(cache.get_track_file("../outside").is_none());
+        cache.delete_track("../outside").await.expect("delete");
+        assert!(outside.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

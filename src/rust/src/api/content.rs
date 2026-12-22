@@ -149,19 +149,90 @@ async fn get_download_directory(ctx: &AppContext) -> Result<std::path::PathBuf, 
 }
 
 fn sanitize_path_component(value: &str, fallback: &str) -> String {
-    let sanitized: String = value
-        .chars()
-        .map(|c| match c {
-            '?' | '/' | '\\' | '*' | '"' | '<' | '>' | '|' | ':' => '_',
-            _ => c,
-        })
-        .collect();
-    let sanitized = sanitized.trim().trim_matches('.');
-    if sanitized.is_empty() {
-        fallback.to_string()
-    } else {
-        sanitized.to_string()
+    crate::storage::cache::safe_filename_component(value, fallback)
+}
+
+async fn starts_with_flac_magic(path: &std::path::Path) -> Result<bool, AppError> {
+    use tokio::io::AsyncReadExt;
+    let mut file = tokio::fs::File::open(path)
+        .await
+        .map_err(|e| AppError::Unknown(e.to_string()))?;
+    let mut magic = [0u8; 4];
+    let mut filled = 0;
+    while filled < magic.len() {
+        let n = file
+            .read(&mut magic[filled..])
+            .await
+            .map_err(|e| AppError::Unknown(e.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
     }
+    Ok(filled == magic.len() && &magic == b"fLaC")
+}
+
+/// Places `source` at `dest` without buffering the file in memory. `move_source`
+/// renames when both are on the same volume (temp download next to dest);
+/// otherwise copies.
+async fn place_download_file(
+    source: &std::path::Path,
+    dest: &std::path::Path,
+    move_source: bool,
+) -> Result<(), AppError> {
+    if move_source {
+        if tokio::fs::try_exists(dest).await.unwrap_or(false) {
+            tokio::fs::remove_file(dest)
+                .await
+                .map_err(|e| AppError::Unknown(e.to_string()))?;
+        }
+        if tokio::fs::rename(source, dest).await.is_ok() {
+            return Ok(());
+        }
+    }
+    tokio::fs::copy(source, dest)
+        .await
+        .map(|_| ())
+        .map_err(|e| AppError::Unknown(e.to_string()))
+}
+
+/// Finalizes a downloaded/selected file into `dest`, extracting Native FLAC
+/// from an MP4 container when needed. Keeps everything as paths so multi-tens-
+/// of-MB tracks never sit in a Vec.
+async fn finalize_download_file(
+    track_id: &str,
+    source: &std::path::Path,
+    dest: &std::path::Path,
+    ext: &str,
+    move_source: bool,
+) -> Result<(), AppError> {
+    let needs_extraction = ext == "flac" && !starts_with_flac_magic(source).await?;
+    if needs_extraction {
+        let temp_path = dest.with_extension("m4a_tmp");
+        let input_path = source.to_string_lossy().into_owned();
+        let output_path = temp_path.to_string_lossy().into_owned();
+        let extraction_result =
+            tokio::task::spawn_blocking(move || extract_native_flac(&input_path, &output_path))
+                .await
+                .map_err(|e| AppError::Unknown(e.to_string()))?;
+
+        match extraction_result {
+            Ok(()) => {
+                if let Err(e) = place_download_file(&temp_path, dest, true).await {
+                    let _ = tokio::fs::remove_file(&temp_path).await;
+                    return Err(e);
+                }
+            }
+            Err(e) => {
+                tracing::error!(track_id = %track_id, error = %e, "extract_native_flac_failed");
+                let _ = tokio::fs::remove_file(&temp_path).await;
+                place_download_file(source, dest, move_source).await?;
+            }
+        }
+    } else {
+        place_download_file(source, dest, move_source).await?;
+    }
+    Ok(())
 }
 
 /// Minimal DTO for a download whose catalog row is gone but whose local
@@ -349,7 +420,8 @@ async fn download_track_to_destination(
     let dest_path = match destination {
         DownloadDestination::Cache => {
             let mut dir = ctx.core.track_cache.get_cache_dir().to_path_buf();
-            dir.push(format!("{}.{}", track_id, ext));
+            let safe_id = sanitize_path_component(&track_id, "invalid");
+            dir.push(format!("{}.{}", safe_id, ext));
             dir
         }
         DownloadDestination::Files { directory, prefix } => {
@@ -381,48 +453,29 @@ async fn download_track_to_destination(
         .await;
     }
 
-    let bytes = if let Some(p) = &local_path {
+    let (source_path, move_source) = if let Some(p) = &local_path {
         // Manual FckCensor audio spoof: the picked local file *is* the audio.
-        tokio::fs::read(p)
-            .await
-            .map_err(|e| AppError::Unknown(e.to_string()))?
+        (p.clone(), false)
     } else {
-        // File downloads: still stream to tmp to avoid RAM spikes.
+        // File downloads: stream to tmp and finalize from the path.
         let tmp_path = dest_path.with_extension("download_tmp");
         let url = url
             .as_deref()
             .ok_or_else(|| AppError::Unknown("missing catalog download url".to_string()))?;
         let response = crate::http::send_with_retry(|| api.client_for_url(url).get(url)).await?;
-        stream_response_to_file(response, &tmp_path).await?;
-        let bytes = tokio::fs::read(&tmp_path)
-            .await
-            .map_err(|e| AppError::Unknown(e.to_string()))?;
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        bytes
+        if let Err(e) = stream_response_to_file(response, &tmp_path).await {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(e);
+        }
+        (tmp_path, true)
     };
 
-    if ext == "flac" && !bytes.starts_with(b"fLaC") {
-        let temp_path = dest_path.with_extension("m4a_tmp");
-        tokio::fs::write(&temp_path, &bytes).await?;
-
-        let input_path_str = temp_path.to_string_lossy().into_owned();
-        let output_path_str = dest_path.to_string_lossy().into_owned();
-
-        let extraction_result = tokio::task::spawn_blocking(move || {
-            extract_native_flac(&input_path_str, &output_path_str)
-        })
-        .await
-        .map_err(|e| AppError::Unknown(e.to_string()))?;
-
-        let _ = tokio::fs::remove_file(&temp_path).await;
-
-        if let Err(e) = extraction_result {
-            tracing::error!(track_id = %track_id, error = %e, "extract_native_flac_failed");
-            tokio::fs::write(&dest_path, &bytes).await?;
-        }
-    } else {
-        tokio::fs::write(&dest_path, &bytes).await?;
+    let finalize_result =
+        finalize_download_file(&track_id, &source_path, &dest_path, &ext, move_source).await;
+    if move_source {
+        let _ = tokio::fs::remove_file(&source_path).await;
     }
+    finalize_result?;
 
     let cache = ctx.core.http_cache.clone();
     // A tag failure must not fail the download, but the file lands without
@@ -975,12 +1028,26 @@ fn warn_provider_timeout(ctx: &AppContext, provider: ProviderId) {
     ));
 }
 
+/// Outcome of one provider lookup: lines when found, or `failed` when the
+/// provider could not be reached/understood (as opposed to "no lyrics").
+#[flutter_rust_bridge::frb(ignore)]
+#[derive(Default)]
+struct ProviderFetch {
+    lines: Option<Vec<ParsedLine>>,
+    failed: bool,
+}
+
+/// `provider_name` of the transient-failure sentinel returned by [`get_lyrics`].
+/// The Dart cache checks for it to retry after a TTL instead of pinning
+/// "no lyrics"; genuine no-lyrics/instrumental results are `None`.
+const LYRICS_LOOKUP_FAILED_PROVIDER: &str = "";
+
 async fn fetch_provider(
     ctx: &AppContext,
     provider: ProviderId,
     track_id: &str,
     query: Option<&LyricsQuery>,
-) -> Option<Vec<ParsedLine>> {
+) -> ProviderFetch {
     if provider == ProviderId::Yandex {
         let raw = ctx
             .core
@@ -993,16 +1060,35 @@ async fn fetch_provider(
         // `Ok(None)` is a track without lyrics; an error is a failed request,
         // and the next provider gets its turn either way.
         let raw = match raw {
-            Ok(raw) => raw?,
+            Ok(Some(raw)) => raw,
+            Ok(None) => return ProviderFetch::default(),
             Err(error) => {
                 tracing::debug!(track_id, %error, "yandex_lyrics_failed");
-                return None;
+                return ProviderFetch {
+                    lines: None,
+                    failed: true,
+                };
             }
         };
         let lines = lrc::parse(&raw);
-        return if lines.is_empty() { None } else { Some(lines) };
+        return ProviderFetch {
+            lines: (!lines.is_empty()).then_some(lines),
+            failed: false,
+        };
     }
-    fetch_from_provider(provider, query?).await
+    let Some(query) = query else {
+        return ProviderFetch::default();
+    };
+    match fetch_from_provider(provider, query).await {
+        Ok(lines) => ProviderFetch {
+            lines,
+            failed: false,
+        },
+        Err(()) => ProviderFetch {
+            lines: None,
+            failed: true,
+        },
+    }
 }
 
 async fn fetch_provider_timed(
@@ -1010,17 +1096,17 @@ async fn fetch_provider_timed(
     provider: ProviderId,
     track_id: &str,
     query: Option<&LyricsQuery>,
-) -> Option<(ProviderId, Vec<ParsedLine>)> {
+) -> (Option<(ProviderId, Vec<ParsedLine>)>, bool) {
     match tokio::time::timeout(
         PROVIDER_TIMEOUT,
         fetch_provider(ctx, provider, track_id, query),
     )
     .await
     {
-        Ok(lines) => lines.map(|l| (provider, l)),
+        Ok(outcome) => (outcome.lines.map(|lines| (provider, lines)), outcome.failed),
         Err(_) => {
             warn_provider_timeout(ctx, provider);
-            None
+            (None, true)
         }
     }
 }
@@ -1032,6 +1118,7 @@ async fn fetch_provider_timed(
 struct BatchResult {
     word_sync: Option<(ProviderId, Vec<ParsedLine>)>,
     first_any: Option<(ProviderId, Vec<ParsedLine>)>,
+    failed: bool,
 }
 
 /// Races every provider in `batch` concurrently, returning as soon as the
@@ -1050,8 +1137,10 @@ async fn race_batch(
         .collect();
 
     let mut first_any: Option<(ProviderId, Vec<ParsedLine>)> = None;
+    let mut failed = false;
 
-    while let Some(result) = pending.next().await {
+    while let Some((result, provider_failed)) = pending.next().await {
+        failed |= provider_failed;
         let Some((provider, lines)) = result else {
             continue;
         };
@@ -1061,6 +1150,7 @@ async fn race_batch(
             return BatchResult {
                 word_sync: Some((provider, lines)),
                 first_any,
+                failed,
             };
         }
         if first_any.is_none() {
@@ -1071,29 +1161,41 @@ async fn race_batch(
     BatchResult {
         word_sync: None,
         first_any,
+        failed,
     }
 }
 
-async fn build_query(ctx: &AppContext, track_id: &str) -> Option<LyricsQuery> {
+async fn build_query(ctx: &AppContext, track_id: &str) -> (Option<LyricsQuery>, bool) {
     let fetch = ctx.core.api.fetch_tracks(vec![track_id.to_string()]);
-    let track = tokio::time::timeout(PROVIDER_TIMEOUT, fetch)
-        .await
-        .ok()?
-        .ok()?
-        .into_iter()
-        .next()?;
+    let tracks = match tokio::time::timeout(PROVIDER_TIMEOUT, fetch).await {
+        Err(_) => {
+            tracing::debug!(track_id, "lyrics_track_metadata_timeout");
+            return (None, true);
+        }
+        Ok(Err(error)) => {
+            tracing::debug!(track_id, %error, "lyrics_track_metadata_failed");
+            return (None, true);
+        }
+        Ok(Ok(tracks)) => tracks,
+    };
+    let Some(track) = tracks.into_iter().next() else {
+        return (None, false);
+    };
 
-    Some(LyricsQuery {
-        title: track.title.clone().unwrap_or_default(),
-        artist: track
-            .artists
-            .iter()
-            .filter_map(|a| a.name.clone())
-            .collect::<Vec<_>>()
-            .join(", "),
-        duration: track.duration.map(|d| d.as_secs() as i32).unwrap_or(-1),
-        album: track.albums.first().and_then(|a| a.title.clone()),
-    })
+    (
+        Some(LyricsQuery {
+            title: track.title.clone().unwrap_or_default(),
+            artist: track
+                .artists
+                .iter()
+                .filter_map(|a| a.name.clone())
+                .collect::<Vec<_>>()
+                .join(", "),
+            duration: track.duration.map(|d| d.as_secs() as i32).unwrap_or(-1),
+            album: track.albums.first().and_then(|a| a.title.clone()),
+        }),
+        false,
+    )
 }
 
 /// Fetches lyrics for a track: races the word-sync-capable providers first
@@ -1103,8 +1205,13 @@ async fn build_query(ctx: &AppContext, track_id: &str) -> Option<LyricsQuery> {
 /// source; only if Yandex also has nothing does it fall back to whichever
 /// line-sync response arrived first from that same group. Providers the user
 /// disabled in settings are skipped entirely.
+///
+/// `None` means every provider answered "no lyrics" (or the track is
+/// instrumental). A transient transport/provider failure returns an empty
+/// result whose `provider_name` is [`LYRICS_LOOKUP_FAILED_PROVIDER`], so Dart
+/// can retry after its TTL instead of caching "no lyrics" forever.
 pub async fn get_lyrics(ctx: &AppContext, track_id: String) -> Option<LyricsResultDto> {
-    let query = build_query(ctx, &track_id).await;
+    let (query, query_failed) = build_query(ctx, &track_id).await;
     // `duration` is whole seconds, -1 when the API did not report it.
     let track_duration_ms = query
         .as_ref()
@@ -1123,15 +1230,28 @@ pub async fn get_lyrics(ctx: &AppContext, track_id: String) -> Option<LyricsResu
         return Some(to_result(provider, lines, track_duration_ms));
     }
 
-    if let Some((provider, lines)) =
-        fetch_provider_timed(ctx, ProviderId::Yandex, &track_id, query.as_ref()).await
-    {
+    let (yandex_result, yandex_failed) =
+        fetch_provider_timed(ctx, ProviderId::Yandex, &track_id, query.as_ref()).await;
+    if let Some((provider, lines)) = yandex_result {
         return Some(to_result(provider, lines, track_duration_ms));
     }
 
-    batch_result
-        .first_any
-        .map(|(provider, lines)| to_result(provider, lines, track_duration_ms))
+    if let Some((provider, lines)) = batch_result.first_any {
+        return Some(to_result(provider, lines, track_duration_ms));
+    }
+
+    if query_failed || batch_result.failed || yandex_failed {
+        tracing::debug!(track_id = %track_id, "lyrics_lookup_failed");
+        return lyrics_lookup_failed_result();
+    }
+    None
+}
+
+fn lyrics_lookup_failed_result() -> Option<LyricsResultDto> {
+    Some(LyricsResultDto {
+        timeline: Vec::new(),
+        provider_name: LYRICS_LOOKUP_FAILED_PROVIDER.to_string(),
+    })
 }
 
 fn to_result(
@@ -1228,5 +1348,64 @@ mod tests {
             "no provider should appear twice"
         );
         assert_eq!(seen_set, ProviderId::ALL.into_iter().collect());
+    }
+
+    #[test]
+    fn lyrics_failure_is_distinguishable_from_no_lyrics() {
+        // Genuine no-lyrics/instrumental stays None (cached as "no lyrics").
+        assert!(missing_lyrics_result(false).is_none());
+        // Transient failure returns the sentinel with empty provider name so
+        // Dart records a retry TTL.
+        let failed = missing_lyrics_result(true).expect("failure sentinel");
+        assert!(failed.provider_name.is_empty());
+        assert!(failed.timeline.is_empty());
+    }
+
+    fn missing_lyrics_result(failed: bool) -> Option<LyricsResultDto> {
+        if failed {
+            lyrics_lookup_failed_result()
+        } else {
+            None
+        }
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "yayma-content-{tag}-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[tokio::test]
+    async fn finalize_download_file_places_files_without_buffering_whole_file() {
+        let dir = temp_dir("finalize");
+
+        // Non-fLaC content with a flac extension fails extraction and falls
+        // back to the original file, still via paths (copy from local source).
+        let source = dir.join("source.flac");
+        let dest = dir.join("dest.flac");
+        std::fs::write(&source, b"not a flac container").expect("write source");
+        finalize_download_file("1", &source, &dest, "flac", false)
+            .await
+            .expect("fallback place");
+        assert_eq!(
+            std::fs::read(&dest).expect("read dest"),
+            b"not a flac container"
+        );
+
+        // Remote temp download is moved/renamed into place and cleaned up.
+        let tmp = dir.join("download_tmp");
+        let dest2 = dir.join("track.mp3");
+        std::fs::write(&tmp, b"mp3bytes").expect("write tmp");
+        finalize_download_file("2", &tmp, &dest2, "mp3", true)
+            .await
+            .expect("move temp");
+        assert_eq!(std::fs::read(&dest2).expect("read dest2"), b"mp3bytes");
+        assert!(!tmp.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -65,6 +65,7 @@ pub static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(8))
         .pool_max_idle_per_host(0)
+        .redirect(crate::http::public_redirect_policy())
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
         .build()
         .unwrap_or_default()
@@ -139,10 +140,10 @@ impl ProviderId {
 pub async fn fetch_from_provider(
     provider: ProviderId,
     query: &LyricsQuery,
-) -> Option<Vec<ParsedLine>> {
+) -> Result<Option<Vec<ParsedLine>>, ()> {
     let album = query.album.as_deref();
     match provider {
-        ProviderId::Yandex => None,
+        ProviderId::Yandex => Ok(None),
         ProviderId::LrcLib => {
             providers::lrclib::get_lyrics(&query.title, &query.artist, query.duration, album).await
         }

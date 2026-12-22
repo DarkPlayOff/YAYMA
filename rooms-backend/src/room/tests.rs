@@ -39,6 +39,21 @@ fn drain(rx: &mut mpsc::Receiver<Arc<str>>) -> Vec<serde_json::Value> {
     out
 }
 
+fn control_broadcasts_state(
+    registry: &mut Registry,
+    code: &str,
+    host_conn: u64,
+    listener_rx: &mut mpsc::Receiver<Arc<str>>,
+    state: TrackState,
+) {
+    registry.rooms.get_mut(code).expect("room").broadcast_tokens = BROADCAST_BURST;
+    assert!(registry.control(code, host_conn, state));
+    assert!(
+        drain(listener_rx).iter().any(|f| f["t"] == "state"),
+        "a changed state must be broadcast"
+    );
+}
+
 fn state_frame(playing: bool, position_ms: u64) -> TrackState {
     TrackState {
         track_id: "42".into(),
@@ -135,6 +150,61 @@ fn an_identical_resend_is_not_broadcast() {
 }
 
 #[test]
+fn metadata_only_state_changes_are_not_dropped_as_duplicates() {
+    let (mut registry, code, host_conn, _, _host_rx) = room_with_host("Host");
+    let (_, mut listener_rx) = join_listener(&mut registry, &code, "Guest");
+    drain(&mut listener_rx);
+
+    let mut state = state_frame(true, 5_000);
+    control_broadcasts_state(
+        &mut registry,
+        &code,
+        host_conn,
+        &mut listener_rx,
+        state.clone(),
+    );
+
+    state.repeat_single = true;
+    control_broadcasts_state(
+        &mut registry,
+        &code,
+        host_conn,
+        &mut listener_rx,
+        state.clone(),
+    );
+
+    state.fade_ms = 1_500;
+    control_broadcasts_state(
+        &mut registry,
+        &code,
+        host_conn,
+        &mut listener_rx,
+        state.clone(),
+    );
+
+    state.title = "Other".into();
+    control_broadcasts_state(
+        &mut registry,
+        &code,
+        host_conn,
+        &mut listener_rx,
+        state.clone(),
+    );
+
+    state.artists = "Other".into();
+    control_broadcasts_state(
+        &mut registry,
+        &code,
+        host_conn,
+        &mut listener_rx,
+        state.clone(),
+    );
+
+    state.duration_ms = 123_000;
+    control_broadcasts_state(&mut registry, &code, host_conn, &mut listener_rx, state);
+}
+
+#[test]
 fn a_seventeenth_member_is_refused() {
     let (mut registry, code, _host_conn, _, _host_rx) = room_with_host("Host");
     // 15 listeners fill the room; the host is the 16th member.
@@ -189,6 +259,7 @@ fn a_long_queue_frame_stays_under_the_inbound_cap() {
     // the true worst case: text JSON escapes to two bytes per char, and a cover
     // that survives sanitising at exactly the cap.
     let escaped = "\"".repeat(200);
+    let long_id = "i".repeat(200);
     let cover = format!(
         "https://avatars.yandex.net/{}",
         "x".repeat(MAX_COVER_BYTES - "https://avatars.yandex.net/".len())
@@ -196,7 +267,7 @@ fn a_long_queue_frame_stays_under_the_inbound_cap() {
     let queue = QueueState {
         items: (0..MAX_QUEUE_ITEMS)
             .map(|_| QueueItem {
-                track_id: escaped.clone(),
+                track_id: long_id.clone(),
                 title: escaped.clone(),
                 artists: escaped.clone(),
                 duration_ms: 214_000,
@@ -291,7 +362,7 @@ fn a_queue_edit_names_the_same_id_the_queue_showed() {
     // A listener edits by id. If the queue clipped ids further than the edit
     // does, the host would get an id it can never find, and the edit would be
     // answered "applied" while changing nothing.
-    let long = "Ж".repeat(200);
+    let long = "i".repeat(200);
     let item = sanitize_item(QueueItem {
         track_id: long.clone(),
         ..QueueItem::default()
@@ -585,6 +656,108 @@ fn a_host_reclaims_its_slot_even_when_the_room_is_full() {
         registry.join(&code, "Late".into(), None, tx, ""),
         JoinOutcome::Full
     ));
+}
+
+#[test]
+fn listeners_cannot_fill_the_host_slot_while_the_host_is_gone() {
+    let (mut registry, code, host_conn, host_token, _host_rx) = room_with_host("Host");
+    registry.leave(&code, host_conn);
+    for i in 0..MAX_MEMBERS - 1 {
+        join_listener(&mut registry, &code, &format!("L{i}"));
+    }
+    let (tx, _rx) = mpsc::channel(8);
+    assert!(matches!(
+        registry.join(&code, "TooMany".into(), None, tx, ""),
+        JoinOutcome::Full
+    ));
+
+    let (tx, _rx) = mpsc::channel(8);
+    let JoinOutcome::Joined { role, members, .. } =
+        registry.join(&code, "Host".into(), None, tx, &host_token)
+    else {
+        panic!("host must reclaim its room");
+    };
+    assert_eq!(role, Role::Host);
+    assert_eq!(members.len(), MAX_MEMBERS);
+}
+
+#[test]
+fn track_ids_reject_path_traversal_and_unsafe_characters() {
+    for safe in ["12345:678", "track_1-a.b", ""] {
+        let state = sanitize(TrackState {
+            track_id: safe.into(),
+            ..state_frame(true, 0)
+        });
+        assert_eq!(state.track_id, safe);
+        let item = sanitize_item(QueueItem {
+            track_id: safe.into(),
+            ..QueueItem::default()
+        });
+        assert_eq!(item.track_id, safe);
+        let QueueOp::Remove { track_id } = sanitize_op(QueueOp::Remove {
+            track_id: safe.into(),
+        }) else {
+            panic!("remove stays a remove");
+        };
+        assert_eq!(track_id, safe);
+    }
+
+    for hostile in [
+        "../../etc/passwd",
+        "..",
+        "a/b",
+        "a\\b",
+        "12345:678/../x",
+        "123 45",
+        "Ж",
+        "a?b",
+    ] {
+        let state = sanitize(TrackState {
+            track_id: hostile.into(),
+            ..state_frame(true, 0)
+        });
+        assert_eq!(state.track_id, "", "{hostile} must be rejected in state");
+        let item = sanitize_item(QueueItem {
+            track_id: hostile.into(),
+            ..QueueItem::default()
+        });
+        assert_eq!(
+            item.track_id, "",
+            "{hostile} must be rejected in a queue item"
+        );
+        let QueueOp::Remove { track_id } = sanitize_op(QueueOp::Remove {
+            track_id: hostile.into(),
+        }) else {
+            panic!("remove stays a remove");
+        };
+        assert_eq!(track_id, "");
+        let QueueOp::Move {
+            track_id: moved, ..
+        } = sanitize_op(QueueOp::Move {
+            track_id: hostile.into(),
+            to: 1,
+        })
+        else {
+            panic!("move stays a move");
+        };
+        assert_eq!(moved, "");
+        let QueueOp::Add { item } = sanitize_op(QueueOp::Add {
+            item: QueueItem {
+                track_id: hostile.into(),
+                ..QueueItem::default()
+            },
+        }) else {
+            panic!("add stays an add");
+        };
+        assert_eq!(item.track_id, "");
+    }
+
+    let long = "1".repeat(200);
+    let item = sanitize_item(QueueItem {
+        track_id: long,
+        ..QueueItem::default()
+    });
+    assert_eq!(item.track_id.len(), MAX_TRACK_ID_BYTES);
 }
 
 #[test]

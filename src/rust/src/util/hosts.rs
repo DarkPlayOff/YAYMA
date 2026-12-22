@@ -69,9 +69,16 @@ pub fn is_public_url(url: &str) -> bool {
                     v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
                 })
         }
-        None => parsed
-            .host_str()
-            .is_some_and(|h| !h.eq_ignore_ascii_case("localhost")),
+        None => parsed.host_str().is_some_and(|h| {
+            let h = h.trim_end_matches('.').to_ascii_lowercase();
+            // A public host name is dotted and not a local suffix: bare
+            // names ("nas"), "foo.localhost" and mDNS/LAN suffixes resolve
+            // inside the user's network even though they are not IP literals.
+            h.contains('.')
+                && !h.ends_with(".localhost")
+                && !h.ends_with(".local")
+                && !h.ends_with(".internal")
+        }),
     }
 }
 
@@ -109,6 +116,10 @@ mod tests {
         assert!(!is_public_url("https://192.168.1.10/a.mp3"));
         assert!(!is_public_url("https://[::1]/a.mp3"));
         assert!(!is_public_url("https://localhost/a.mp3"));
+        assert!(!is_public_url("https://foo.localhost/a.mp3"));
+        assert!(!is_public_url("https://nas.local/a.mp3"));
+        assert!(!is_public_url("https://router/a.mp3"));
+        assert!(!is_public_url("https://host.internal/a.mp3"));
         assert!(!is_public_url("http://cdn.example.net/a.mp3"));
     }
 }

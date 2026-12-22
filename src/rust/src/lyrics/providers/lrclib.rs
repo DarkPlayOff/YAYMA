@@ -20,7 +20,7 @@ async fn search(
     track_name: Option<&str>,
     artist_name: Option<&str>,
     album_name: Option<&str>,
-) -> Vec<Track> {
+) -> Result<Vec<Track>, ()> {
     let mut req = CLIENT.get("https://lrclib.net/api/search");
     if let Some(t) = track_name {
         req = req.query(&[("track_name", t)]);
@@ -32,25 +32,28 @@ async fn search(
         req = req.query(&[("album_name", a)]);
     }
 
-    let Ok(resp) = req.send().await else {
-        return Vec::new();
-    };
-    let Ok(text) = resp.text().await else {
-        return Vec::new();
-    };
-    let Ok(serde_json::Value::Array(entries)) = serde_json::from_str(&text) else {
-        return Vec::new();
+    let resp = req.send().await.map_err(|_| ())?;
+    // 404 means "no matches", the same answer an empty result list gives.
+    if matches!(resp.status(), reqwest::StatusCode::NOT_FOUND) {
+        return Ok(Vec::new());
+    }
+    if !resp.status().is_success() {
+        return Err(());
+    }
+    let text = resp.text().await.map_err(|_| ())?;
+    let serde_json::Value::Array(entries) = serde_json::from_str(&text).map_err(|_| ())? else {
+        return Err(());
     };
     // Deserialize each entry individually so one malformed row (known to
     // happen with LrcLib's community-submitted data) doesn't discard every
     // otherwise-valid match in the response.
-    entries
+    Ok(entries
         .into_iter()
         .filter_map(|v| serde_json::from_value::<Track>(v).ok())
-        .collect()
+        .collect())
 }
 
-async fn query_lyrics(artist: &str, title: &str, album: Option<&str>) -> Vec<Track> {
+async fn query_lyrics(artist: &str, title: &str, album: Option<&str>) -> Result<Vec<Track>, ()> {
     let cleaned_title = clean_title(title);
     let cleaned_artist = clean_artist(artist);
     let has_lyrics = |t: &Track| t.synced_lyrics.is_some() || t.plain_lyrics.is_some();
@@ -74,14 +77,14 @@ async fn query_lyrics(artist: &str, title: &str, album: Option<&str>) -> Vec<Tra
     }
 
     for (track_name, artist_name, album_name) in attempts {
-        let mut results = search(track_name, artist_name, album_name).await;
+        let mut results = search(track_name, artist_name, album_name).await?;
         results.retain(has_lyrics);
         if !results.is_empty() {
-            return results;
+            return Ok(results);
         }
     }
 
-    Vec::new()
+    Ok(Vec::new())
 }
 
 /// True if `t`'s synced lyrics carry Enhanced-LRC per-word timing. Popular
@@ -161,16 +164,21 @@ pub async fn get_lyrics(
     artist: &str,
     duration: i32,
     album: Option<&str>,
-) -> Option<Vec<ParsedLine>> {
-    let tracks = query_lyrics(artist, title, album).await;
-    let index = best_matching(&tracks, duration, title, artist)?;
+) -> Result<Option<Vec<ParsedLine>>, ()> {
+    let tracks = query_lyrics(artist, title, album).await?;
+    let Some(index) = best_matching(&tracks, duration, title, artist) else {
+        return Ok(None);
+    };
     let track = &tracks[index];
-    let raw = track
+    let Some(raw) = track
         .synced_lyrics
         .clone()
-        .or_else(|| track.plain_lyrics.clone())?;
+        .or_else(|| track.plain_lyrics.clone())
+    else {
+        return Ok(None);
+    };
     let lines = lrc::parse(&raw);
-    if lines.is_empty() { None } else { Some(lines) }
+    Ok((!lines.is_empty()).then_some(lines))
 }
 
 #[cfg(test)]

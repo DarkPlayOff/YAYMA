@@ -426,7 +426,6 @@ class _VolumeAndQuality extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final showVolume = !Platform.isAndroid;
-    final onSurfaceVariant = Theme.of(context).colorScheme.onSurfaceVariant;
 
     return FittedBox(
       fit: BoxFit.scaleDown,
@@ -435,7 +434,7 @@ class _VolumeAndQuality extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
           if (showVolume) ...[
-            Icon(Icons.volume_up_rounded, size: 18, color: onSurfaceVariant),
+            const CommonVolumeButton(size: 24),
             CommonVolumeSlider(width: volumeWidth, activeColor: accentColor),
             const SizedBox(width: 8),
           ],

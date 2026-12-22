@@ -750,7 +750,11 @@ pub fn local_audio_path(track_id: &str) -> Option<PathBuf> {
     }
     let path = st.local.tracks.get(&base)?.audio_path.as_ref()?;
     let p = PathBuf::from(path);
-    p.is_file().then_some(p)
+    let dir = crate::app::get_data_dir()?.join("spoof_audio");
+    let canonical_dir = std::fs::canonicalize(dir).ok()?;
+    let canonical_path = std::fs::canonicalize(p).ok()?;
+    (canonical_path.is_file() && canonical_path.starts_with(&canonical_dir))
+        .then_some(canonical_path)
 }
 
 /// Whether replacement audio (manual URL/file or a remote storage entry)
