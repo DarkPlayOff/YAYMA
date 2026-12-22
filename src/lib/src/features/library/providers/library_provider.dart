@@ -8,10 +8,8 @@ import 'package:yayma/src/features/core/services/debouncer.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/core/utils/track_ids.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
-import 'package:yayma/src/rust/api/content.dart';
-import 'package:yayma/src/rust/api/library.dart';
-import 'package:yayma/src/rust/api/models.dart';
 import 'package:yayma/src/rust/app/context.dart';
+import 'package:yayma/src/rust_models.dart';
 
 export 'package:yayma/src/features/core/providers/download_provider.dart';
 
@@ -84,8 +82,8 @@ Future<void> _loadMembership(String trackId) async {
   // One request for all playlists, ids only: checking every playlist's full
   // track list costs a `fetch_tracks(50)` round trip per 50 tracks each, and
   // only the track ids are needed here.
-  final containing = await runRustFetch(
-    (c) => getPlaylistsContainingTrack(ctx: c, kinds: kinds, trackId: trackId),
+  final containing = await runRustFetch<List<int>>(
+    (c) => c.getPlaylistsContainingTrack(kinds: kinds, trackId: trackId),
     notifyErrors: false,
   );
   if (containing == null) {
@@ -150,21 +148,27 @@ Future<void> disposeLibrary() async {
 }
 
 Future<void> refreshPlaylists() async {
-  final playlists = await runRustFetch((ctx) => getPlaylists(ctx: ctx));
+  final playlists = await runRustFetch<List<SimplePlaylistDto>>(
+    (ctx) => ctx.getPlaylists(),
+  );
   if (playlists != null) {
     playlistsSignal.value = playlists;
   }
 }
 
 Future<void> refreshLikedAlbums() async {
-  final albums = await runRustFetch((ctx) => getLikedAlbums(ctx: ctx));
+  final albums = await runRustFetch<List<SimpleAlbumDto>>(
+    (ctx) => ctx.getLikedAlbums(),
+  );
   if (albums != null) {
     likedAlbumsSignal.value = albums;
   }
 }
 
 Future<void> refreshLikedArtists() async {
-  final artists = await runRustFetch((ctx) => getLikedArtists(ctx: ctx));
+  final artists = await runRustFetch<List<SimpleArtistDto>>(
+    (ctx) => ctx.getLikedArtists(),
+  );
   if (artists != null) {
     likedArtistsSignal.value = artists;
   }
@@ -172,7 +176,9 @@ Future<void> refreshLikedArtists() async {
 
 Future<void> refreshDislikedTracks() async {
   isDislikedTracksLoadingSignal.value = true;
-  final tracks = await runRustFetch((ctx) => getDislikedTracks(ctx: ctx));
+  final tracks = await runRustFetch<List<SimpleTrackDto>>(
+    (ctx) => ctx.getDislikedTracks(),
+  );
   if (tracks != null) {
     dislikedTracksSignal.value = tracks;
   }
@@ -184,7 +190,7 @@ Future<void> refreshDislikedTracks() async {
 Future<bool> _runIdAction<T>(
   String rawId,
   T? Function(String id) parse,
-  Future<bool> Function(AppContext ctx, T id) action,
+  Future<void> Function(AppContext ctx, T id) action,
 ) {
   final id = parse(rawId);
   if (id == null) return Future.value(false);
@@ -196,25 +202,25 @@ String? _nonEmpty(String id) => id.isEmpty ? null : id;
 Future<bool> addLikedAlbumAction(String albumId) => _runIdAction(
   albumId,
   int.tryParse,
-  (ctx, id) => addLikedAlbum(ctx: ctx, albumId: id),
+  (ctx, id) => ctx.addLikedAlbum(albumId: id),
 );
 
 Future<bool> removeLikedAlbumAction(String albumId) => _runIdAction(
   albumId,
   int.tryParse,
-  (ctx, id) => removeLikedAlbum(ctx: ctx, albumId: id),
+  (ctx, id) => ctx.removeLikedAlbum(albumId: id),
 );
 
 Future<bool> addLikedArtistAction(String artistId) => _runIdAction(
   artistId,
   _nonEmpty,
-  (ctx, id) => addLikedArtist(ctx: ctx, artistId: id),
+  (ctx, id) => ctx.addLikedArtist(artistId: id),
 );
 
 Future<bool> removeLikedArtistAction(String artistId) => _runIdAction(
   artistId,
   _nonEmpty,
-  (ctx, id) => removeLikedArtist(ctx: ctx, artistId: id),
+  (ctx, id) => ctx.removeLikedArtist(artistId: id),
 );
 
 Future<void> refreshLikedTracks({String? query, bool force = false}) async {
@@ -268,51 +274,53 @@ Future<void> refreshLikedTracks({String? query, bool force = false}) async {
     });
   }
 
-  sub = likedTracksStream(ctx: ctx, query: query).listen(
-    (event) {
-      if (sub != _likedSub) {
-        unawaited(sub?.cancel());
-        return;
-      }
-      switch (event) {
-        case LikedTracksEvent_Reset():
-          isSequenceStart = true;
-          _resetLikedAccum();
-        case LikedTracksEvent_Tracks(:final field0):
-          for (final t in field0) {
-            if (_likedAccumIds.add(t.id)) _likedAccum.add(t);
+  sub = ctx
+      .likedTracksStream(query: query)
+      .listen(
+        (event) {
+          if (sub != _likedSub) {
+            unawaited(sub?.cancel());
+            return;
           }
-          if (!isSearch) likedTracksLoadedSignal.value = _likedAccum.length;
-          if (isSequenceStart) {
-            // Fast first paint; later chunks are published throttled.
-            isSequenceStart = false;
-            publishAccum();
-          } else {
-            _likedFlushPending = true;
-            scheduleFlush();
+          switch (event) {
+            case LikedTracksEvent_Reset():
+              isSequenceStart = true;
+              _resetLikedAccum();
+            case LikedTracksEvent_Tracks(:final tracks):
+              for (final t in tracks) {
+                if (_likedAccumIds.add(t.id)) _likedAccum.add(t);
+              }
+              if (!isSearch) likedTracksLoadedSignal.value = _likedAccum.length;
+              if (isSequenceStart) {
+                // Fast first paint; later chunks are published throttled.
+                isSequenceStart = false;
+                publishAccum();
+              } else {
+                _likedFlushPending = true;
+                scheduleFlush();
+              }
+            case LikedTracksEvent_Done(:final total):
+              _cancelLikedFlushTimer();
+              publishAccum();
+              isLibraryLoadingSignal.value = false;
+              // Keep the previous denominator when the list is empty.
+              if (!isSearch && total > 0) {
+                likedTracksExpectedSignal.value = total;
+              }
           }
-        case LikedTracksEvent_Done(:final total):
+        },
+        onDone: () {
+          if (sub != _likedSub) return;
           _cancelLikedFlushTimer();
-          publishAccum();
+          if (_likedFlushPending) publishAccum();
           isLibraryLoadingSignal.value = false;
-          // Keep the previous denominator when the list is empty.
-          if (!isSearch && total > 0) {
-            likedTracksExpectedSignal.value = total;
-          }
-      }
-    },
-    onDone: () {
-      if (sub != _likedSub) return;
-      _cancelLikedFlushTimer();
-      if (_likedFlushPending) publishAccum();
-      isLibraryLoadingSignal.value = false;
-    },
-    onError: (_) {
-      if (sub != _likedSub) return;
-      _cancelLikedFlushTimer();
-      isLibraryLoadingSignal.value = false;
-    },
-  );
+        },
+        onError: (_) {
+          if (sub != _likedSub) return;
+          _cancelLikedFlushTimer();
+          isLibraryLoadingSignal.value = false;
+        },
+      );
   _likedSub = sub;
 }
 
@@ -399,7 +407,7 @@ Future<bool> toggleLikeAction({required String trackId}) async {
   dto ??= findLikedDto(baseId);
   final applied = applyLikeOptimistic(trackId: trackId, track: dto);
   final confirmed = await runRustAction(
-    (ctx) => toggleLike(ctx: ctx, trackId: trackId),
+    (ctx) => ctx.toggleLike(trackId: trackId),
   );
   // Rust rolled its state back; undo the optimistic list edit as well so
   // both sides show the same (server) truth.
@@ -468,15 +476,11 @@ void _pruneMembershipKind(int kind) {
 Future<bool> addTrackToPlaylistAction(
   int kind,
   String trackId,
-  String? albumId,
+  int? albumId,
 ) async {
   final success = await runRustAction(
-    (ctx) => addTrackToPlaylist(
-      ctx: ctx,
-      kind: kind,
-      trackId: trackId,
-      albumId: albumId,
-    ),
+    (ctx) =>
+        ctx.addTrackToPlaylist(kind: kind, trackId: trackId, albumId: albumId),
   );
   if (success) {
     // Refresh first: it must not clobber the membership update below.
@@ -489,11 +493,10 @@ Future<bool> addTrackToPlaylistAction(
 Future<bool> removeTrackFromPlaylistAction(
   int kind,
   String trackId,
-  String? albumId,
+  int? albumId,
 ) async {
   final success = await runRustAction(
-    (ctx) => removeTrackFromPlaylist(
-      ctx: ctx,
+    (ctx) => ctx.removeTrackFromPlaylist(
       kind: kind,
       trackId: trackId,
       albumId: albumId,
@@ -514,16 +517,15 @@ Future<bool> moveTrackInPlaylistAction(
   int fromIndex,
   int toIndex,
   String trackId,
-  String? albumId,
+  int? albumId,
 ) async {
   final success = await runRustAction(
-    (ctx) => moveTrackInPlaylist(
-      ctx: ctx,
+    (ctx) => ctx.moveTrackInPlaylist(
       kind: kind,
       fromIndex: fromIndex,
       toIndex: toIndex,
       trackId: trackId,
-      albumId: albumId ?? '',
+      albumId: albumId,
     ),
   );
   if (success) {
@@ -539,16 +541,14 @@ Future<bool> createPlaylistAction(
   required bool isPublic,
 }) async {
   final success = await runRustAction(
-    (ctx) => createPlaylist(ctx: ctx, title: title, isPublic: isPublic),
+    (ctx) => ctx.createPlaylist(title: title, isPublic: isPublic),
   );
   if (success) await refreshPlaylists();
   return success;
 }
 
 Future<bool> deletePlaylistAction(int kind) async {
-  final success = await runRustAction(
-    (ctx) => deletePlaylist(ctx: ctx, kind: kind),
-  );
+  final success = await runRustAction((ctx) => ctx.deletePlaylist(kind: kind));
   if (success) {
     _pruneMembershipKind(kind);
     await refreshPlaylists();
@@ -558,7 +558,7 @@ Future<bool> deletePlaylistAction(int kind) async {
 
 Future<bool> renamePlaylistAction(int kind, String newTitle) async {
   final success = await runRustAction(
-    (ctx) => renamePlaylist(ctx: ctx, kind: kind, newTitle: newTitle),
+    (ctx) => ctx.renamePlaylist(kind: kind, newTitle: newTitle),
   );
   if (success) await refreshPlaylists();
   return success;
@@ -569,7 +569,7 @@ Future<bool> setPlaylistVisibilityAction(
   required bool isPublic,
 }) async {
   final success = await runRustAction(
-    (ctx) => setPlaylistVisibility(ctx: ctx, kind: kind, isPublic: isPublic),
+    (ctx) => ctx.setPlaylistVisibility(kind: kind, isPublic: isPublic),
   );
   if (success) await refreshPlaylists();
   return success;
@@ -577,11 +577,8 @@ Future<bool> setPlaylistVisibilityAction(
 
 Future<bool> uploadTrackAction(String filePath, {int? playlistKind}) async {
   final success = await runRustAction(
-    (ctx) => uploadUserTrack(
-      ctx: ctx,
-      filePath: filePath,
-      playlistKind: playlistKind,
-    ),
+    (ctx) =>
+        ctx.uploadUserTrack(filePath: filePath, playlistKind: playlistKind),
   );
   return success;
 }
@@ -609,8 +606,7 @@ Future<List<String>> downloadLikedTracksAction(
 
     if (trackIds.isEmpty) return const [];
 
-    final paths = await downloadTracks(
-      ctx: ctx,
+    final paths = await ctx.downloadTracks(
       trackIds: trackIds,
       toCache: toCache,
       collectionName: toCache ? null : 'Любимые треки',
@@ -629,8 +625,7 @@ Future<List<String>> downloadCollectionToFilesAction(
   final ctx = appContextSignal.value;
   if (ctx == null || tracks.isEmpty) return const [];
 
-  return await downloadTracks(
-    ctx: ctx,
+  return await ctx.downloadTracks(
     trackIds: tracks.map((track) => track.id).toList(),
     toCache: false,
     collectionName: collectionName,
@@ -647,8 +642,8 @@ Future<int> deleteAllLikedTracksAction(List<SimpleTrackDto> tracks) async {
 
   // One FFI call for the whole batch instead of a round trip per track.
   final deleted =
-      await runRustFetch(
-        (ctx) => deleteDownloadedTracks(ctx: ctx, trackIds: ids),
+      await runRustFetch<int>(
+        (ctx) => ctx.deleteDownloadedTracks(trackIds: ids),
       ) ??
       0;
   // Single refresh after the batch: per-track refreshes used to queue

@@ -1,6 +1,6 @@
-use crate::api::simple::AppEvent;
 use crate::app::{AppContext, SETTINGS_CHANGED};
 use crate::audio::commands::AudioMessage;
+use crate::model::{AppEvent, PlaybackProgressDto};
 use tokio::sync::watch;
 
 pub fn spawn_sync_worker(ctx: AppContext, mut shutdown_rx: watch::Receiver<bool>) {
@@ -29,16 +29,16 @@ pub fn spawn_bridge_worker(ctx: AppContext, mut shutdown_rx: watch::Receiver<boo
         {
             let state = {
                 let audio = audio_state.read().await;
-                crate::api::playback::get_playback_state_internal(&audio_signals, &audio.liked)
+                crate::audio::playback_state::playback_state(&audio_signals, &audio.liked)
             };
-            ctx.send_event(AppEvent::PlaybackStateChanged(state));
+            ctx.send_event(AppEvent::PlaybackStateChanged { state });
 
-            ctx.send_event(AppEvent::PlaybackProgress(
-                crate::api::models::PlaybackProgressDto {
+            ctx.send_event(AppEvent::PlaybackProgress {
+                progress: PlaybackProgressDto {
                     position_ms: audio_signals.position_ms.get() as u32,
                     duration_ms: audio_signals.duration_ms.get() as u32,
                 },
-            ));
+            });
         }
 
         let mut changed_rx = audio_signals.changed_rx.clone();
@@ -56,9 +56,9 @@ pub fn spawn_bridge_worker(ctx: AppContext, mut shutdown_rx: watch::Receiver<boo
                     if res.is_err() { break; }
                     let state = {
                         let audio = audio_state.read().await;
-                        crate::api::playback::get_playback_state_internal(&audio_signals, &audio.liked)
+                        crate::audio::playback_state::playback_state(&audio_signals, &audio.liked)
                     };
-                    ctx.send_event(AppEvent::PlaybackStateChanged(state));
+                    ctx.send_event(AppEvent::PlaybackStateChanged { state });
 
                     // Save state when is_playing changes (play/pause)
                     let track_id = audio_signals.current_track_id.get();
@@ -76,10 +76,12 @@ pub fn spawn_bridge_worker(ctx: AppContext, mut shutdown_rx: watch::Receiver<boo
                     if res.is_err() { break; }
                     let pos = *progress_rx.borrow();
                     let dur = audio_signals.duration_ms.get();
-                    ctx.send_event(AppEvent::PlaybackProgress(crate::api::models::PlaybackProgressDto {
-                        position_ms: pos,
-                        duration_ms: dur as u32,
-                    }));
+                    ctx.send_event(AppEvent::PlaybackProgress {
+                        progress: PlaybackProgressDto {
+                            position_ms: pos,
+                            duration_ms: dur as u32,
+                        },
+                    });
                 }
                 _ = vibe_interval.tick() => {
                     // Shader is disabled or the window cannot show it (minimized /
@@ -97,7 +99,7 @@ pub fn spawn_bridge_worker(ctx: AppContext, mut shutdown_rx: watch::Receiver<boo
                         let bands = audio_signals.monitor.vibe_bands();
                         vibe.set_playing(is_playing);
                         let uniforms = vibe.tick(bands);
-                        ctx.send_event(AppEvent::VibeTick(uniforms));
+                        ctx.send_event(AppEvent::VibeTick { uniforms });
                     }
                 }
                 _ = save_interval.tick() => {

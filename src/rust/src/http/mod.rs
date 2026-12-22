@@ -1,4 +1,4 @@
-use crate::api::models::AudioQuality;
+use crate::model::AudioQuality;
 use parking_lot::RwLock;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -266,9 +266,7 @@ mod tests {
             let (mut socket, _) = listener.accept().await.expect("accept");
             let mut buf = [0u8; 1024];
             let _ = socket.read(&mut buf).await;
-            let response = format!(
-                "HTTP/1.1 302 Found\r\nLocation: https://192.168.1.10/secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            );
+            let response = "HTTP/1.1 302 Found\r\nLocation: https://192.168.1.10/secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             let _ = socket.write_all(response.as_bytes()).await;
         });
 

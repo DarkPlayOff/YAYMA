@@ -13,8 +13,6 @@ import 'package:yayma/src/features/core/theme/app_theme.dart';
 import 'package:yayma/src/features/core/utils/lru_map.dart';
 import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
-import 'package:yayma/src/rust/api/audio_fx.dart' as rust_api;
-import 'package:yayma/src/rust/api/simple.dart';
 import 'package:yayma/src/rust/lib.dart';
 
 const _sourcePx = 48;
@@ -156,9 +154,7 @@ class _BlurredCoverBackgroundState extends State<BlurredCoverBackground> {
       var path = _pathCache[resolved];
       if (path == null) {
         final ctx = appContextSignal.value;
-        path = ctx == null
-            ? null
-            : await getCachedImagePath(ctx: ctx, url: resolved);
+        path = ctx == null ? null : await ctx.getCachedImagePath(url: resolved);
         if (path != null) _pathCache[resolved] = path;
       }
       if (path == null) return; // keep the black placeholder
@@ -412,9 +408,7 @@ class _WaveBackgroundState extends State<WaveBackground> {
     _cachedThemePalette = vibePalette(scheme);
     final ctx = appContextSignal.value;
     if (trackMetadataSignal().id == null && ctx != null) {
-      unawaited(
-        rust_api.setVibePalette(ctx: ctx, colors: _cachedThemePalette!),
-      );
+      unawaited(ctx.setVibePalette(colors: _cachedThemePalette!));
     }
   }
 
@@ -553,8 +547,7 @@ class PixelPerfectVibePainter extends CustomPainter {
       ..scale(1 / devicePixelRatio)
       ..saveLayer(
         Rect.fromLTWH(0, 0, lowW, lowH),
-        _upscalePaint
-          ..imageFilter = ui.ImageFilter.matrix(upscale),
+        _upscalePaint..imageFilter = ui.ImageFilter.matrix(upscale),
       )
       ..drawRect(Rect.fromLTWH(0, 0, lowW, lowH), _shaderPaint)
       ..restore()

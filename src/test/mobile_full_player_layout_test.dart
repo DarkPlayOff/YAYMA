@@ -4,7 +4,7 @@ import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/playback/views/player_sliders.dart';
 import 'package:yayma/src/features/shell/views/layout/mobile_full_player.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 const _track = SimpleTrackDto(
   id: 'a',
@@ -32,6 +32,7 @@ Future<void> _mount(WidgetTester tester, Size size) async {
     queueRevision: 0,
     currentTrack: _track,
     currentWaveSeeds: [],
+    canResetWave: false,
   );
   queueNeighborhoodSignal.setValue(
     const QueueNeighborhoodDto(tracks: [_track]),

@@ -2,8 +2,9 @@
 //! used to project a snapshot onto the local playhead.
 
 pub use yayma_rooms_protocol::{
-    accepts_version, projected, ClientMsg, Latency, Member, PROTOCOL_VERSION, QueueItem, QueueOp,
-    QueueRequestInfo, QueueState, Role, ServerMsg, Snapshot, TrackState, MIN_PROTOCOL_VERSION,
+    ClientMsg, Latency, MIN_PROTOCOL_VERSION, Member, PROTOCOL_VERSION, QueueItem, QueueOp,
+    QueueRequestInfo, QueueState, Role, ServerMsg, Snapshot, TrackState, accepts_version,
+    projected,
 };
 
 use std::time::{Duration, Instant};

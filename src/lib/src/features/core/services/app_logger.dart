@@ -1,7 +1,7 @@
-import 'package:yayma/src/rust/api/simple.dart' as simple;
+import 'package:yayma/src/rust/api/logging.dart';
+import 'package:yayma/src/rust_models.dart';
 
-/// Log levels matching the Rust `log_from_dart` mapping
-/// (0=debug, 1=info, 2=warn, 3=error).
+/// Local mirror of the Rust `DartLogLevel` values.
 enum AppLogLevel { debug, info, warn, error }
 
 /// Forwards a Dart-side message into the Rust tracing pipeline so it lands
@@ -13,6 +13,14 @@ void appLog(AppLogLevel level, String message) {
   try {
     // There is no init flag for RustLib; a call before init() throws and is
     // swallowed below like any other logging failure.
-    simple.logFromDart(level: level.index, message: line).ignore();
+    logFromDart(
+      level: switch (level) {
+        AppLogLevel.debug => DartLogLevel.debug,
+        AppLogLevel.info => DartLogLevel.info,
+        AppLogLevel.warn => DartLogLevel.warn,
+        AppLogLevel.error => DartLogLevel.error,
+      },
+      message: line,
+    ).ignore();
   } on Object catch (_) {}
 }

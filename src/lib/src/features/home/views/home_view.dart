@@ -16,7 +16,7 @@ import 'package:yayma/src/features/playback/views/player_lyrics.dart';
 import 'package:yayma/src/features/playback/views/player_sliders.dart';
 import 'package:yayma/src/features/playback/views/quality_selector.dart';
 import 'package:yayma/src/features/playback/views/queue_panel.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 class HomeView extends StatelessWidget {
   const HomeView({super.key});
@@ -250,7 +250,10 @@ class _HomeTrackHeaderState extends State<_HomeTrackHeader> {
                           return GestureDetector(
                             onTap: () {
                               if (meta.albumId != null) {
-                                navigateTo(AppSection.album, meta.albumId);
+                                navigateTo(
+                                  AppSection.album,
+                                  meta.albumId?.toString(),
+                                );
                               }
                             },
                             child: Text.rich(
@@ -439,9 +442,7 @@ class _HomeMainControls extends StatelessWidget {
                   isLiked: isLiked,
                   size: 26,
                   onTap: trackId != null
-                      ? () => unawaited(
-                          toggleLikeAction(trackId: trackId),
-                        )
+                      ? () => unawaited(toggleLikeAction(trackId: trackId))
                       : null,
                 ),
               ),
@@ -605,9 +606,7 @@ class _HomeMainControls extends StatelessWidget {
               isLiked: isLiked,
               size: small ? 22 : 26,
               onTap: trackId != null
-                  ? () => unawaited(
-                      toggleLikeAction(trackId: trackId),
-                    )
+                  ? () => unawaited(toggleLikeAction(trackId: trackId))
                   : null,
             ),
             SizedBox(width: small ? 8 : 12),

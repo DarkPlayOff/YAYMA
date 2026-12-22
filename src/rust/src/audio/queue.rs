@@ -150,16 +150,29 @@ pub enum PlaybackContext {
 impl PlaybackContext {
     /// Bridge-facing projection of the active context; `title` is only set
     /// when the context carried one at load time.
-    pub fn to_dto(&self) -> crate::api::models::PlaybackContextDto {
+    pub fn to_dto(&self) -> crate::model::playback::PlaybackContextDto {
+        use crate::model::playback::PlaybackContextKind;
         let (kind, id, title) = match self {
-            PlaybackContext::Playlist(p) => {
-                ("playlist", Some(p.kind.to_string()), Some(p.title.clone()))
+            PlaybackContext::Playlist(p) => (
+                PlaybackContextKind::Playlist,
+                Some(p.kind.to_string()),
+                Some(p.title.clone()),
+            ),
+            PlaybackContext::Artist(a) => {
+                (PlaybackContextKind::Artist, a.id.clone(), a.name.clone())
             }
-            PlaybackContext::Artist(a) => ("artist", a.id.clone(), a.name.clone()),
-            PlaybackContext::Album(a) => ("album", a.id.map(|i| i.to_string()), a.title.clone()),
-            PlaybackContext::Track(t) => ("track", Some(t.id.clone()), t.title.clone()),
+            PlaybackContext::Album(a) => (
+                PlaybackContextKind::Album,
+                a.id.map(|i| i.to_string()),
+                a.title.clone(),
+            ),
+            PlaybackContext::Track(t) => (
+                PlaybackContextKind::Track,
+                Some(t.id.clone()),
+                t.title.clone(),
+            ),
             PlaybackContext::Wave(s) => (
-                "wave",
+                PlaybackContextKind::Wave,
                 Some(
                     s.radio_session_id
                         .clone()
@@ -167,14 +180,10 @@ impl PlaybackContext {
                 ),
                 None,
             ),
-            PlaybackContext::Standalone => ("standalone", None, None),
-            PlaybackContext::Room => ("room", None, None),
+            PlaybackContext::Standalone => (PlaybackContextKind::Standalone, None, None),
+            PlaybackContext::Room => (PlaybackContextKind::Room, None, None),
         };
-        crate::api::models::PlaybackContextDto {
-            kind: kind.to_string(),
-            id,
-            title,
-        }
+        crate::model::playback::PlaybackContextDto { kind, id, title }
     }
 }
 

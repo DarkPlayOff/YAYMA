@@ -116,7 +116,7 @@ pub(super) async fn sync_to_room(
                     .is_none_or(|last| (signed - last).abs() >= DRIFT_REPORT_MS)
             {
                 follower.last_drift = Some(signed);
-                emit(RoomEvent::Drift(signed));
+                emit(RoomEvent::Drift { drift_ms: signed });
             }
         }
         Action::Stop => {
@@ -298,10 +298,10 @@ impl Follower {
                 }
                 if unavailable && self.warned_track.as_deref() != Some(&track_id) {
                     self.warned_track = Some(track_id);
-                    ctx.send_event(AppEvent::Notification(
-                        "Комната".into(),
-                        "Трек недоступен в вашем аккаунте".into(),
-                    ));
+                    ctx.send_event(AppEvent::Notification {
+                        title: "Комната".into(),
+                        message: "Трек недоступен в вашем аккаунте".into(),
+                    });
                 }
             }
         }

@@ -1,4 +1,4 @@
-rust_input: crate::api
+rust_input: crate::api,crate::model,crate::error
 rust_root: rust
 dart_output: lib/src/rust
 web: false

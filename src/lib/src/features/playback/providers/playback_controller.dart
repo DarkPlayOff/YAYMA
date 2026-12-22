@@ -4,18 +4,16 @@ import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
-import 'package:yayma/src/rust/api/audio_fx.dart' as rust;
-import 'package:yayma/src/rust/api/library.dart' as rust;
-import 'package:yayma/src/rust/api/models.dart';
-import 'package:yayma/src/rust/api/playback.dart' as rust;
 import 'package:yayma/src/rust/api/rooms.dart' as rust;
+import 'package:yayma/src/rust_models.dart';
 
 // Global playback control methods
 class PlaybackController {
   /// Listeners follow the room, so next/previous/seek are refused up front:
   /// the next snapshot would undo them (drift correction is the backstop for
   /// media keys, which bypass this layer). Pause is allowed.
-  static bool get _roomLocked => roomSessionSignal.value?.role == 'listener';
+  static bool get _roomLocked =>
+      roomSessionSignal.value?.role == RoomRole.listener;
 
   static bool _blockedByRoom() {
     if (!_roomLocked) return false;
@@ -38,49 +36,38 @@ class PlaybackController {
 
   static Future<void> playTrack(String trackId) {
     if (_blockedByRoom()) return Future.value();
-    return runRustAction((ctx) => rust.playTrack(ctx: ctx, trackId: trackId));
+    return runRustAction((ctx) => ctx.playTrack(trackId: trackId));
   }
 
   static Future<void> playLikedTrack(String trackId) {
     if (_blockedByRoom()) return Future.value();
-    return runRustAction(
-      (ctx) => rust.playLikedTrack(ctx: ctx, trackId: trackId),
-    );
+    return runRustAction((ctx) => ctx.playLikedTrack(trackId: trackId));
   }
 
   static Future<void> playAlbumTrack(int albumId, String trackId) {
     if (_blockedByRoom()) return Future.value();
     return runRustAction(
-      (ctx) =>
-          rust.playAlbumTrack(ctx: ctx, albumId: albumId, trackId: trackId),
+      (ctx) => ctx.playAlbumTrack(albumId: albumId, trackId: trackId),
     );
   }
 
   static Future<void> playArtistTrack(String artistId, String trackId) {
     if (_blockedByRoom()) return Future.value();
     return runRustAction(
-      (ctx) =>
-          rust.playArtistTrack(ctx: ctx, artistId: artistId, trackId: trackId),
+      (ctx) => ctx.playArtistTrack(artistId: artistId, trackId: trackId),
     );
   }
 
-  static Future<void> playPlaylistTrack(String uid, int kind, String trackId) {
+  static Future<void> playPlaylistTrack(int kind, String trackId) {
     if (_blockedByRoom()) return Future.value();
     return runRustAction(
-      (ctx) => rust.playPlaylistTrack(
-        ctx: ctx,
-        uid: uid,
-        kind: kind,
-        trackId: trackId,
-      ),
+      (ctx) => ctx.playPlaylistTrack(kind: kind, trackId: trackId),
     );
   }
 
-  static Future<void> playPlaylist(String uid, int kind) {
+  static Future<void> playPlaylist(int kind) {
     if (_blockedByRoom()) return Future.value();
-    return runRustAction(
-      (ctx) => rust.playPlaylist(ctx: ctx, uid: uid, kind: kind),
-    );
+    return runRustAction((ctx) => ctx.playPlaylist(kind: kind));
   }
 
   static Future<void> togglePlay() {
@@ -91,7 +78,7 @@ class PlaybackController {
     if (stablePlayingSignal.peek()) return pause();
     if (_blockedByRoom()) return Future.value();
     userPausePending = false;
-    return runRustAction((ctx) => rust.play(ctx: ctx));
+    return runRustAction((ctx) => ctx.play());
   }
 
   static Future<void> play() {
@@ -121,13 +108,13 @@ class PlaybackController {
 
   static Future<void> _playNow() {
     userPausePending = false;
-    return runRustAction((ctx) => rust.play(ctx: ctx));
+    return runRustAction((ctx) => ctx.play());
   }
 
   static Future<void> _pauseNow() {
     final wasPlaying = stablePlayingSignal.peek();
     if (wasPlaying) userPausePending = true;
-    return runRustAction((ctx) => rust.pause(ctx: ctx)).then((ok) {
+    return runRustAction((ctx) => ctx.pause()).then((ok) {
       if (wasPlaying && !ok) userPausePending = false;
     });
   }
@@ -174,19 +161,19 @@ class PlaybackController {
 
   static Future<void> next() {
     if (_blockedByRoom()) return Future.value();
-    return runRustAction((ctx) => rust.playNext(ctx: ctx));
+    return runRustAction((ctx) => ctx.nextTrack());
   }
 
   static Future<void> prev() {
     if (_blockedByRoom()) return Future.value();
-    return runRustAction((ctx) => rust.playPrev(ctx: ctx));
+    return runRustAction((ctx) => ctx.previousTrackOrRestart());
   }
 
   /// Always moves to the previous queue track, unlike [prev] which restarts
   /// the current track once it has been playing for a while.
   static Future<void> previousTrack() {
     if (_blockedByRoom()) return Future.value();
-    return runRustAction((ctx) => rust.playPreviousTrack(ctx: ctx));
+    return runRustAction((ctx) => ctx.skipToPreviousTrack());
   }
 
   /// Jumps straight to the queue track at absolute [index]. No optimistic
@@ -195,67 +182,61 @@ class PlaybackController {
   /// [queueNeighborhoodSignal].
   static Future<void> jumpToQueueIndex(int index) {
     if (_blockedByRoom()) return Future.value();
-    return runRustAction((ctx) => rust.queueJumpTo(ctx: ctx, index: index));
+    return runRustAction((ctx) => ctx.queueJumpTo(index: index));
   }
 
   /// Removes the queue track at absolute [index]. The queue list refetches
   /// itself through the queueRevision bump in the emitted state.
   static Future<void> removeFromQueueAt(int index) =>
-      runRustAction((ctx) => rust.queueRemoveAt(ctx: ctx, index: index));
+      runRustAction((ctx) => ctx.queueRemoveAt(index: index));
 
   /// Moves the queue track from absolute index [from] to [to]. [to] is the
   /// final position of the item in the list after the removal, matching the
   /// `onReorderItem` semantics used by the queue panel.
   static Future<void> reorderQueue(int from, int to) =>
-      runRustAction((ctx) => rust.queueReorder(ctx: ctx, from: from, to: to));
+      runRustAction((ctx) => ctx.queueReorder(from: from, to: to));
 
   /// Appends [trackId] to the end of the playback queue. Returns whether the
   /// call succeeded, so callers can show their own success feedback.
   static Future<bool> addTrackToQueue(String trackId) =>
-      runRustAction((ctx) => rust.queueAddLast(ctx: ctx, trackId: trackId));
+      runRustAction((ctx) => ctx.queueAddLast(trackId: trackId));
 
   /// Drops every upcoming track; the current one keeps playing. The queue
   /// list refetches itself through the queueRevision bump in the emitted
   /// state.
-  static Future<bool> clearQueue() =>
-      runRustAction((ctx) => rust.queueClear(ctx: ctx));
+  static Future<bool> clearQueue() => runRustAction((ctx) => ctx.queueClear());
 
   static Future<void> toggleShuffle() =>
-      runRustAction((ctx) => rust.toggleShuffle(ctx: ctx));
+      runRustAction((ctx) => ctx.toggleShuffle());
   static Future<void> toggleRepeat() =>
-      runRustAction((ctx) => rust.toggleRepeatMode(ctx: ctx));
+      runRustAction((ctx) => ctx.toggleRepeatMode());
 
   /// Sets the repeat mode to an exact value instead of cycling it. Used where
   /// the target mode is known precisely, e.g. the Android media notification
   /// (AudioServiceRepeatMode has none/all/one and no toggle semantics).
   static Future<void> setRepeatMode(RepeatModeDto mode) =>
-      runRustAction((ctx) => rust.setRepeatMode(ctx: ctx, mode: mode));
+      runRustAction((ctx) => ctx.setRepeatMode(mode: mode));
 
   /// Enables or disables shuffle directly instead of toggling, mirroring
   /// [setRepeatMode] for the Android media notification.
   static Future<void> setShuffle({required bool enabled}) =>
-      runRustAction((ctx) => rust.setShuffle(ctx: ctx, enabled: enabled));
-  static Future<void> stop() => runRustAction((ctx) => rust.stop(ctx: ctx));
+      runRustAction((ctx) => ctx.setShuffle(enabled: enabled));
+  static Future<void> stop() => runRustAction((ctx) => ctx.stop());
 
   static Future<void> toggleDislike({required String trackId}) =>
-      runRustAction((ctx) => rust.toggleDislike(ctx: ctx, trackId: trackId));
+      runRustAction((ctx) => ctx.toggleDislike(trackId: trackId));
 
   static Future<void> startTrackWave(String trackId, [String? title]) {
     if (_blockedByRoom()) return Future.value();
     return runRustAction(
-      (ctx) => rust.startWave(
-        ctx: ctx,
-        seeds: [
-          if (title != null) 'track:$trackId:$title' else 'track:$trackId',
-        ],
-      ),
+      (ctx) => ctx.startTrackWave(trackId: trackId, title: title),
     );
   }
 
   static Future<void> changeVolume(int volume) =>
-      runRustAction((ctx) => rust.setVolume(ctx: ctx, volume: volume));
+      runRustAction((ctx) => ctx.setVolume(volume: volume));
   static Future<void> changeTransientVolumeGain(int gain) =>
-      runRustAction((ctx) => rust.setTransientVolumeGain(ctx: ctx, gain: gain));
+      runRustAction((ctx) => ctx.setTransientVolumeGain(gain: gain));
 
   static Future<void> seekTo(Duration duration) {
     if (_blockedByRoom()) return Future.value();
@@ -271,91 +252,58 @@ class PlaybackController {
       );
     }
     return runRustAction(
-      (ctx) => rust.seek(ctx: ctx, positionMs: duration.inMilliseconds),
+      (ctx) => ctx.seek(positionMs: duration.inMilliseconds),
     );
   }
 
   static Future<void> setQuality(AudioQuality quality) =>
       runRustAction((ctx) async {
-        await rust.setAudioQuality(ctx: ctx, quality: quality);
+        await ctx.setAudioQuality(quality: quality);
         audioQualitySignal.value = quality;
       });
 
   static Future<void> setEqualizerEnabled({required bool enabled}) =>
       runRustAction((ctx) async {
-        await rust.setEqualizerEnabled(ctx: ctx, enabled: enabled);
-        await refreshEqualizer();
+        equalizerSignal.value = await ctx.setEqualizerEnabled(enabled: enabled);
       });
 
   static Future<void> setEqualizerBand(int index, double gainDb) =>
       runRustAction((ctx) async {
-        await rust.setEqualizerBand(ctx: ctx, index: index, gainDb: gainDb);
-        // Local update for smoothness
-        final current = equalizerSignal.value;
-        if (current != null) {
-          final newBands = List<BandDto>.from(current.bands);
-          newBands[index] = BandDto(
-            frequency: current.bands[index].frequency,
-            gainDb: gainDb,
-            index: index,
-          );
-          equalizerSignal.value = EqualizerDto(
-            enabled: current.enabled,
-            bands: newBands,
-          );
-        }
+        equalizerSignal.value = await ctx.setEqualizerBand(
+          index: index,
+          gainDb: gainDb,
+        );
       });
 
   static Future<void> resetEqualizer() => runRustAction((ctx) async {
-    final current = equalizerSignal.value;
-    if (current != null) {
-      for (var i = 0; i < current.bands.length; i++) {
-        await rust.setEqualizerBand(ctx: ctx, index: i, gainDb: 0);
-      }
-      await refreshEqualizer();
-    }
+    equalizerSignal.value = await ctx.resetEqualizer();
   });
 
   static Future<void> setEffectEnabled(String id, {required bool enabled}) =>
       runRustAction((ctx) async {
-        await rust.setEffectEnabled(ctx: ctx, id: id, enabled: enabled);
-        await refreshAudioEffects();
+        _upsertEffect(await ctx.setEffectEnabled(id: id, enabled: enabled));
       });
 
   static Future<void> setEffectParam(String id, int index, double value) =>
       runRustAction((ctx) async {
-        await rust.setEffectParam(ctx: ctx, id: id, index: index, value: value);
-        // Local update for smoothness
-        final currentEffects = List<AudioEffectDto>.from(
-          audioEffectsSignal.value,
+        _upsertEffect(
+          await ctx.setEffectParam(id: id, index: index, value: value),
         );
-        final effectIndex = currentEffects.indexWhere((e) => e.id == id);
-        if (effectIndex != -1) {
-          final effect = currentEffects[effectIndex];
-          final newParams = List<EffectParamDto>.from(effect.params);
-          final param = newParams[index];
-          newParams[index] = EffectParamDto(
-            name: param.name,
-            value: value,
-            defaultValue: param.defaultValue,
-            min: param.min,
-            max: param.max,
-            step: param.step,
-            unit: param.unit,
-            index: index,
-          );
-          currentEffects[effectIndex] = AudioEffectDto(
-            id: effect.id,
-            name: effect.name,
-            enabled: effect.enabled,
-            params: newParams,
-          );
-          audioEffectsSignal.value = currentEffects;
-        }
       });
 
   static Future<void> resetEffect(String id) => runRustAction((ctx) async {
-    await rust.resetEffect(ctx: ctx, id: id);
-    await refreshAudioEffects();
+    _upsertEffect(await ctx.resetEffect(id: id));
   });
+
+  static void _upsertEffect(AudioEffectDto effect) {
+    final effects = [...audioEffectsSignal.value];
+    final index = effects.indexWhere((e) => e.id == effect.id);
+    if (index == -1) {
+      effects.add(effect);
+    } else {
+      effects[index] = effect;
+    }
+    effects.sort((a, b) => a.name.compareTo(b.name));
+    audioEffectsSignal.value = effects;
+  }
 }

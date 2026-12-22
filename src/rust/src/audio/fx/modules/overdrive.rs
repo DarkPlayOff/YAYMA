@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 const MAX_BLOCK: usize = 512;
 
+#[flutter_rust_bridge::frb(opaque)]
 pub struct OverdriveEffect {
     params: Arc<EffectParams>,
     pre_filter: StereoBiquad,

@@ -11,9 +11,6 @@ import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/settings/services/update_service.dart';
 import 'package:yayma/src/features/settings/views/update_dialog.dart';
 import 'package:yayma/src/features/shell/views/layout.dart';
-import 'package:yayma/src/rust/api/auth.dart' as rust_auth;
-import 'package:yayma/src/rust/api/playback.dart' as rust;
-import 'package:yayma/src/rust/api/simple.dart' as simple;
 
 class RootScreen extends StatefulWidget {
   const RootScreen({super.key});
@@ -41,7 +38,7 @@ class _RootScreenState extends State<RootScreen> {
                       final ctx = appContextSignal.value;
                       if (ctx == null) return;
                       final state = await runRustFetch(
-                        (ctx) => rust_auth.restoreSavedState(ctx: ctx),
+                        (ctx) => ctx.restoreSavedState(),
                         notifyErrors: false,
                       );
                       // A logout/login during the fetch must not restore
@@ -51,8 +48,7 @@ class _RootScreenState extends State<RootScreen> {
                         return;
                       }
                       await runRustFetch(
-                        (ctx) => rust.restoreAndPlay(
-                          ctx: ctx,
+                        (ctx) => ctx.restoreAndPlay(
                           trackId: state.trackId,
                           positionMs: state.positionMs,
                           isPlaying: false,
@@ -63,8 +59,8 @@ class _RootScreenState extends State<RootScreen> {
                       // Auto check for updates on launch if enabled
                       unawaited(() async {
                         try {
-                          final isUpdateCheckEnabled = await simple
-                              .isUpdateCheckEnabled(ctx: ctx);
+                          final isUpdateCheckEnabled = await ctx
+                              .updateCheckEnabled();
                           if (isUpdateCheckEnabled) {
                             final info = await UpdateService.checkForUpdates();
                             if (info != null &&
@@ -89,8 +85,7 @@ class _RootScreenState extends State<RootScreen> {
           // No retry button: the failures that reach this screen (bridge,
           // data dir, db) are persistent, and the transient ones never get
           // here — auto-login errors collapse into the login screen.
-          error: (Object? e) =>
-              Scaffold(body: CommonErrorWidget(error: e!)),
+          error: (Object? e) => Scaffold(body: CommonErrorWidget(error: e!)),
           loading: () =>
               const Scaffold(body: Center(child: M3ELoadingIndicator())),
         );

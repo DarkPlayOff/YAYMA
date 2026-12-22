@@ -1,10 +1,13 @@
 pub mod audio_fx;
 pub mod auth;
+pub mod bootstrap;
+pub mod cache;
 pub mod content;
+pub mod events;
 pub mod hotkeys;
 pub mod library;
-pub mod models;
+pub mod logging;
 pub mod playback;
 pub mod rooms;
-pub mod simple;
+pub mod settings;
 pub mod updates;

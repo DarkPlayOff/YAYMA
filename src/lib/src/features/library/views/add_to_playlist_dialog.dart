@@ -11,7 +11,7 @@ import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/library/views/track_context_sheet.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 class AddToPlaylistDialog extends SignalWidget {
   final SimpleTrackDto track;

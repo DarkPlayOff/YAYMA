@@ -10,6 +10,7 @@ import 'package:yayma/src/app/audio_handler.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/visual_effects_provider.dart';
+import 'package:yayma/src/features/core/services/app_error.dart';
 import 'package:yayma/src/features/core/services/app_logger.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/playback/providers/audio_focus_manager.dart';
@@ -19,7 +20,8 @@ import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/features/search/providers/search_provider.dart';
 import 'package:yayma/src/features/settings/services/update_service.dart';
 import 'package:yayma/src/rust/api/auth.dart';
-import 'package:yayma/src/rust/api/simple.dart' as simple;
+import 'package:yayma/src/rust/api/bootstrap.dart';
+import 'package:yayma/src/rust/api/settings.dart';
 import 'package:yayma/src/rust/app/context.dart';
 import 'package:yayma/src/rust/frb_generated.dart';
 
@@ -43,21 +45,25 @@ class AppInit {
       }
 
       final appDir = await getApplicationSupportDirectory();
-      await simple.initAppInfrastructure(basePath: appDir.path);
+      await initAppInfrastructure(
+        basePath: appDir.path,
+        roomServerDefault: const String.fromEnvironment('YAYMA_ROOM_SERVER'),
+      );
 
       try {
-        final settings = await simple.getInitialSettings();
+        final settings = await getInitialSettings();
         autoHideNavbarSignal.value = settings.autoHideNavbar;
         closeToTraySignal.value = settings.closeToTray;
         customTitlebarSignal.value = settings.customTitlebar;
         vibeVisibleSignal.value = settings.vibeAnimationEnabled;
         vibeRenderScaleSignal.value = settings.vibeRenderScale;
-        vibeStyleSignal.value = VibeStyle.fromName(settings.vibeStyle);
+        vibeStyleSignal.value = settings.vibeStyle;
         crossfadeEnabledSignal.value = settings.crossfadeEnabled;
         aiContentReductionSignal.value = settings.aiContentReduction;
-        fckEnabledSignal.value = settings.fckEnabled;
-        fckLiteModeSignal.value = settings.fckLiteMode;
+        fckEnabledSignal.value = settings.spoofEnabled;
+        fckLiteModeSignal.value = settings.spoofLiteMode;
         roomServerSignal.value = settings.roomServer;
+        roomServerDefaultSignal.value = settings.roomServerDefault;
       } on Object catch (e) {
         // Defaults are fine, but the failure should be visible in the log.
         appLog(AppLogLevel.warn, 'initial settings load failed: $e');
@@ -103,7 +109,22 @@ class AppInit {
   static Future<void> _initializeAuthAndServices() async {
     final epoch = _authEpoch;
     try {
-      final context = await tryAutoLogin();
+      final AppContext? context;
+      try {
+        context = await tryAutoLogin();
+      } on Object catch (e) {
+        if (epoch != _authEpoch) return;
+        appLog(AppLogLevel.warn, 'auto-login failed: $e');
+        if (isSessionExpired(e)) {
+          try {
+            await clearToken();
+          } on Object {
+            // A dead token should still land on the login screen.
+          }
+        }
+        authSignal.value = const AsyncData(false);
+        return;
+      }
       if (epoch != _authEpoch) return;
       appContextSignal.value = context;
 
@@ -138,7 +159,7 @@ class AppInit {
     int epoch,
   ) async {
     try {
-      final enabled = await simple.syncAiContentReduction(ctx: context);
+      final enabled = await context.syncAiContentReduction();
       if (epoch != _authEpoch) return;
       aiContentReductionSignal.value = enabled;
     } on Object catch (e) {
@@ -149,7 +170,7 @@ class AppInit {
 
   static Future<void> _loadAccountInfo(AppContext context, int epoch) async {
     try {
-      final account = await getAccountInfo(ctx: context);
+      final account = await context.getAccountInfo();
       if (epoch != _authEpoch) return;
       accountSignal.value = account;
     } on Exception {

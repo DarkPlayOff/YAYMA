@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:yayma/src/features/core/services/app_logger.dart';
 import 'package:yayma/src/rust/api/updates.dart' as updates;
+import 'package:yayma/src/rust_models.dart' show AppUpdateInfoDto;
 
-typedef AppUpdateInfo = updates.AppUpdateInfoDto;
+typedef AppUpdateInfo = AppUpdateInfoDto;
 
 /// Called with a progress value in the `0..1` range, or `null` when the total
 /// size is unknown.
@@ -38,7 +40,8 @@ class UpdateService {
   static Future<AppUpdateInfo?> checkForUpdates() async {
     try {
       return await updates.checkForUpdates();
-    } on Object {
+    } on Object catch (e) {
+      appLog(AppLogLevel.warn, 'update check failed: $e');
       return null;
     }
   }

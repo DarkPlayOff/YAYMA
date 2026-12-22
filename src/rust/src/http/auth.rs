@@ -39,13 +39,13 @@ impl ApiService {
             .map(|_| true)
             .unwrap_or_else(|e| {
                 !matches!(
-                    crate::api::models::AppError::from(e),
-                    crate::api::models::AppError::Unauthorized
+                    crate::error::AppError::from(e),
+                    crate::error::AppError::Unauthorized
                 )
             })
     }
 
-    pub async fn get_account_info(&self) -> Result<crate::api::models::UserAccountDto> {
+    pub async fn get_account_info(&self) -> Result<crate::model::UserAccountDto> {
         let status = self.client.get_account_status().await?;
         let avatar_url = self
             .client
@@ -54,7 +54,7 @@ impl ApiService {
             .ok()
             .and_then(|about| about.avatar_url("islands-200"));
 
-        Ok(crate::api::models::UserAccountDto::from_yandex(
+        Ok(crate::model::UserAccountDto::from_yandex(
             status, avatar_url,
         ))
     }

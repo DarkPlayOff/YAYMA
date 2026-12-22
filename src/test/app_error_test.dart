@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yayma/src/features/core/services/app_error.dart';
 import 'package:yayma/src/features/core/utils/track_ids.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 void main() {
   group('humanizeError', () {

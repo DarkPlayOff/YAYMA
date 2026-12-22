@@ -6,7 +6,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 class AudioSettingsDialog extends StatefulWidget {
   final bool bottomSheet;

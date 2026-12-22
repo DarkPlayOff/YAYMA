@@ -1,11 +1,5 @@
 //! Scoped TLS trust for Yandex hosts under RU whitelist restrictions.
 //!
-//! The official Yandex Music APK ships extra trust anchors in `res/` and can
-//! enable them remotely (`enableYandexInternalAndNucCertificatesByRemoteConfig`).
-//! Of those, only the national root matters for public endpoints, so only it
-//! is bundled (`assets/certs/russian-trusted-root-ca.pem`, byte-identical to
-//! the APK's `res/aIf.crt`):
-//!
 //! - `CN=Russian Trusted Root CA` (Ministry of Digital Development,
 //!   SHA256 `D2:6D:…:CF:31`, valid through 2032-02-27).
 //!   Cross-check with https://www.gosuslugi.ru/crt.

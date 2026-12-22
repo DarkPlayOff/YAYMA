@@ -1,7 +1,7 @@
 use super::commands::AudioMessage;
 use super::thumbnail::{self, WM_APP_TASKBAR};
-use crate::api::library;
 use crate::app::AppContext;
+use crate::library;
 use parking_lot::{Mutex, RwLock};
 use std::sync::{LazyLock, OnceLock};
 use tokio::sync::watch;
@@ -482,7 +482,7 @@ fn handle_button_action(index: u32) {
                 let Some(track_id) = ctx.audio.signals.current_track_id.get() else {
                     return;
                 };
-                library::toggle_dislike(&ctx, track_id).await;
+                let _ = library::toggle_dislike(&ctx, track_id).await;
             });
         }
         2 => send(AudioMessage::Prev),
@@ -494,7 +494,7 @@ fn handle_button_action(index: u32) {
                 let Some(track_id) = ctx.audio.signals.current_track_id.get() else {
                     return;
                 };
-                library::toggle_like(&ctx, track_id).await;
+                let _ = library::toggle_like(&ctx, track_id).await;
             });
         }
         6 => send(AudioMessage::ToggleRepeatMode),

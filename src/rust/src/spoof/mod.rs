@@ -6,17 +6,19 @@
 //! user's own manual spoofs (the plugin's IndexedDB stores).
 //!
 //! Application happens at the DTO conversion choke points in
-//! `api::models` (one place covers search/library/playback/queue), at the
+//! `model` (one place covers search/library/playback/queue), at the
 //! stream-url resolution in `http::streaming` (playback + prefetch +
-//! download), and at album/artist detail assembly in `api::content`
+//! download), and at album/artist detail assembly in `crate::content`
 //! (spoofed album volumes restore deleted tracks; artist insertions add
 //! releases the catalog no longer lists under that artist).
 
-use crate::api::models::{
+pub mod manual;
+
+use crate::app::AppContext;
+use crate::model::{
     AlbumDetailsDto, COVER_SIZE_MEDIUM, SimpleAlbumDto, SimpleArtistDto, SimpleTrackDto,
     TrackArtistDto, TrackDetailsDto, format_cover_ref,
 };
-use crate::app::AppContext;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -1020,13 +1022,12 @@ pub fn apply_track_dto(dto: &mut SimpleTrackDto) {
     if !cover_patched {
         let album_id = dto
             .album_id
-            .clone()
-            .or_else(|| album_id_for_track_in(&st, &base));
+            .or_else(|| album_id_for_track_in(&st, &base).and_then(|id| id.parse::<u32>().ok()));
         if let Some(album_id) = album_id {
             if dto.album_id.is_none() {
-                dto.album_id = Some(album_id.clone());
+                dto.album_id = Some(album_id);
             }
-            if let Some(cover) = album_cover(&st, &album_id) {
+            if let Some(cover) = album_cover(&st, &album_id.to_string()) {
                 dto.cover_url = Some(cover);
             }
         }
@@ -1183,7 +1184,7 @@ pub fn apply_artist_dto(dto: &mut SimpleArtistDto) {
     apply_artist_fields(&st, &base, &mut dto.name, &mut dto.cover_url);
 }
 
-pub fn apply_artist_details_dto(dto: &mut crate::api::models::ArtistDetailsDto) {
+pub fn apply_artist_details_dto(dto: &mut crate::model::ArtistDetailsDto) {
     let st = state().read();
     if !st.enabled || st.lite {
         return;
@@ -1303,7 +1304,7 @@ pub fn artist_insertions(artist_id: &str) -> (InsertionList, InsertionList) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::models::{SimpleTrackDto, TrackArtistDto};
+    use crate::model::{SimpleTrackDto, TrackArtistDto};
 
     /// The spoof state is a process-wide singleton; tests must not race it.
     static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1369,7 +1370,7 @@ mod tests {
                 name: "Wrong Name".to_string(),
             }],
             album: Some("Some Album".to_string()),
-            album_id: Some("900".to_string()),
+            album_id: Some(900),
             duration_ms: 10,
             cover_url: Some("https://orig.example/c.jpg".to_string()),
             is_liked: false,
@@ -1431,7 +1432,7 @@ mod tests {
         assert_eq!(dto2.duration_ms, 42000);
         // No albums on the fetched track: the owning album comes from the
         // spoof-volume reverse index, bringing its cover (and album_id).
-        assert_eq!(dto2.album_id.as_deref(), Some("900"));
+        assert_eq!(dto2.album_id, Some(900));
         assert_eq!(
             dto2.cover_url.as_deref(),
             Some("https://avatars.yandex.net/a/600x600")

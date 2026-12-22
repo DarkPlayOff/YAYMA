@@ -10,6 +10,7 @@ use std::{num::NonZero, time::Duration};
 
 pub mod biquad;
 pub mod chain;
+pub mod control;
 pub mod delay;
 pub mod init;
 pub mod modules;
@@ -58,6 +59,7 @@ pub trait BlockSource: Source<Item = f32> {
     }
 }
 
+#[flutter_rust_bridge::frb(opaque)]
 pub struct FxSource<T: BlockSource + Send + 'static> {
     inner: T,
     chain: EffectChain,

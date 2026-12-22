@@ -16,7 +16,7 @@ import 'package:yayma/src/features/library/views/add_to_playlist_dialog.dart';
 import 'package:yayma/src/features/library/views/track_tile.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/search/providers/search_provider.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 class SearchView extends StatefulWidget {
   const SearchView({super.key});
@@ -320,7 +320,7 @@ class _TrackSearchTile extends StatelessWidget {
       onTap: () => PlaybackController.playTrack(track.id),
       onTitleTap: () {
         if (track.albumId != null) {
-          navigateTo(AppSection.album, track.albumId);
+          navigateTo(AppSection.album, track.albumId?.toString());
         }
       },
     );

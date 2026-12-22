@@ -1,8 +1,7 @@
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/services/debouncer.dart';
-import 'package:yayma/src/rust/api/content.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 final FlutterSignal<String> searchQuerySignal = signal<String>('');
 
@@ -15,7 +14,11 @@ final FutureSignal<SearchResultsDto?> searchResultsSignal =
       final ctx = appContextSignal.value;
       if (ctx == null) return null;
 
-      return await search(ctx: ctx, query: query);
+      try {
+        return await ctx.search(query: query);
+      } on Object {
+        return null;
+      }
     });
 
 final Debouncer _searchDebouncer = Debouncer();

@@ -1,6 +1,6 @@
 import 'package:signals_flutter/signals_flutter.dart';
-import 'package:yayma/src/rust/api/models.dart';
 import 'package:yayma/src/rust/app/context.dart';
+import 'package:yayma/src/rust_models.dart';
 
 /// Session/auth state signals.
 ///

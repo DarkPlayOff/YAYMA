@@ -26,7 +26,7 @@ import 'package:yayma/src/features/playback/views/wave_view.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/features/shell/views/layout/mobile_cover_swipe.dart';
 import 'package:yayma/src/features/shell/views/layout/mobile_plate.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 final FlutterSignal<bool> mobileFullPlayerOpenSignal = signal(false);
 
@@ -745,7 +745,7 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
                     interactive: coverFade == 0,
                     onTap: () {
                       final albumId = trackMetadataSignal().albumId;
-                      if (albumId != null) _openAlbum(albumId);
+                      if (albumId != null) _openAlbum(albumId.toString());
                     },
                   ),
                 ],
@@ -1466,7 +1466,7 @@ class _FullPlayerTrackInfo extends StatelessWidget {
                       Flexible(
                         child: GestureDetector(
                           onTap: meta.albumId != null
-                              ? () => onOpenAlbum(meta.albumId!)
+                              ? () => onOpenAlbum(meta.albumId!.toString())
                               : null,
                           child: _MarqueeTitle(
                             text: meta.title,

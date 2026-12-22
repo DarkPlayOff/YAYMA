@@ -3,8 +3,7 @@ use yandex_music::api::{
     album::get_album::GetAlbumOptions,
     artist::{
         get_artist::GetArtistOptions, get_artist_albums::GetArtistAlbumsOptions,
-        get_artist_brief_info::GetArtistBriefInfoOptions,
-        get_artist_tracks::ArtistTracksOptions,
+        get_artist_brief_info::GetArtistBriefInfoOptions, get_artist_tracks::ArtistTracksOptions,
     },
     collection::{
         get_liked_albums::GetLikedAlbumsOptions, get_liked_artists::GetLikedArtistsOptions,
@@ -32,7 +31,7 @@ impl ApiService {
         self.fetch_first(
             self.client.get_playlists(
                 &GetPlaylistsOptions::new(self.user_id)
-                    .kinds([3u32])
+                    .kinds([crate::model::playlists::LIKED_TRACKS_PLAYLIST_KIND])
                     .with_tracks(true),
             ),
         )
@@ -79,10 +78,7 @@ impl ApiService {
 
     /// Monthly listeners live on `brief-info` (`stats.lastMonthListeners`),
     /// not in `artist.ratings.month`, which is the chart rating position.
-    pub async fn fetch_artist_monthly_listeners(
-        &self,
-        artist_id: String,
-    ) -> Result<Option<u32>> {
+    pub async fn fetch_artist_monthly_listeners(&self, artist_id: String) -> Result<Option<u32>> {
         let opts = GetArtistBriefInfoOptions::new(artist_id);
         Ok(self
             .client

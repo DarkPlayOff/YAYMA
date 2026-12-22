@@ -30,7 +30,7 @@ struct Session {
 /// What the user was playing before the room took over, so leaving restores it
 /// instead of leaving an empty player.
 struct SavedQueue {
-    tracks: im::Vector<crate::api::models::Track>,
+    tracks: im::Vector<yandex_music::model::track::Track>,
     index: usize,
     position_ms: u64,
     playing: bool,
@@ -181,7 +181,7 @@ pub fn set_follow_paused(paused: bool) {
         was != paused
     };
     if changed {
-        emit(RoomEvent::FollowPaused(paused));
+        emit(RoomEvent::FollowPaused { paused });
     }
 }
 
@@ -231,8 +231,12 @@ pub(super) fn send_from_ui(msg: &proto::ClientMsg) -> bool {
     send_to_session(Outgoing::Frame(text))
 }
 
-pub fn queue_op(op: proto::QueueOp) -> bool {
-    send_from_ui(&proto::ClientMsg::QueueOp { op })
+pub fn queue_op(op: proto::QueueOp) -> Result<(), AppError> {
+    if send_from_ui(&proto::ClientMsg::QueueOp { op }) {
+        Ok(())
+    } else {
+        Err(AppError::invalid_input("Комната не активна"))
+    }
 }
 
 /// Approves or rejects a routed edit. The socket task applies an accepted edit
@@ -242,8 +246,12 @@ pub fn queue_op(op: proto::QueueOp) -> bool {
 /// This must not spawn a task: it is called from the Dart UI thread, which has
 /// no Tokio runtime (`tokio::spawn` panics there and the panic restarts the
 /// room, dropping the pending edit).
-pub fn resolve_queue(id: u64, accept: bool) -> bool {
-    send_to_session(Outgoing::Resolve { id, accept })
+pub fn resolve_queue(id: u64, accept: bool) -> Result<(), AppError> {
+    if send_to_session(Outgoing::Resolve { id, accept }) {
+        Ok(())
+    } else {
+        Err(AppError::invalid_input("Комната не активна"))
+    }
 }
 
 /// Hands a message to the live session's socket task. Returns false when no
@@ -260,14 +268,13 @@ fn send_to_session(message: Outgoing) -> bool {
 /// code. Resolves once the server has acknowledged the join.
 pub async fn join(
     ctx: &AppContext,
-    server_url: String,
     code: String,
     name: String,
     avatar_url: Option<String>,
-) -> Result<String, String> {
-    let url = server_url.trim().to_string();
+) -> Result<String, AppError> {
+    let url = resolve_room_server(ctx).await;
     if url.is_empty() {
-        return Err("Адрес сервера комнат не настроен".to_string());
+        return Err(AppError::invalid_input("Адрес сервера комнат не настроен"));
     }
     stop_session(None);
 
@@ -317,15 +324,17 @@ pub async fn join(
         Ok(Ok(Ok(code))) => Ok(code),
         Ok(Ok(Err(message))) => {
             stop_session(Some(id));
-            Err(message)
+            Err(AppError::Unknown(message))
         }
         Ok(Err(_)) => {
             stop_session(Some(id));
-            Err("Соединение с комнатой прервано".to_string())
+            Err(AppError::Unknown(
+                "Соединение с комнатой прервано".to_string(),
+            ))
         }
         Err(_) => {
             stop_session(Some(id));
-            Err("Сервер комнат не отвечает".to_string())
+            Err(AppError::Unknown("Сервер комнат не отвечает".to_string()))
         }
     }
 }

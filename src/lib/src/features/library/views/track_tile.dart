@@ -12,7 +12,7 @@ import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/library/views/track_context_actions.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 class CommonTrackTile extends StatefulWidget {
   final String trackId;
@@ -25,7 +25,7 @@ class CommonTrackTile extends StatefulWidget {
   final VoidCallback? onTap;
   final VoidCallback? onTitleTap;
   final EdgeInsetsGeometry? contentPadding;
-  final String? albumId;
+  final int? albumId;
 
   /// True when a FckCensor substitution applies to this track; shows a
   /// marker right after the title.

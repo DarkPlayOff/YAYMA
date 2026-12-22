@@ -19,12 +19,17 @@ use im::Vector;
 use parking_lot::Mutex;
 use tokio::sync::watch;
 use windows::{
-    Win32::Foundation::*, Win32::Graphics::Dwm::*, Win32::Graphics::Gdi::*,
+    Win32::Foundation::*,
+    Win32::Graphics::Dwm::*,
+    Win32::Graphics::Gdi::*,
     Win32::Graphics::Imaging::*,
     Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PW_CLIENTONLY, PrintWindow},
-    Win32::System::Com::*, Win32::System::Threading::GetCurrentProcessId,
-    Win32::UI::Shell::SetWindowSubclass, Win32::UI::Shell::*,
-    Win32::UI::WindowsAndMessaging::*, core::*,
+    Win32::System::Com::*,
+    Win32::System::Threading::GetCurrentProcessId,
+    Win32::UI::Shell::SetWindowSubclass,
+    Win32::UI::Shell::*,
+    Win32::UI::WindowsAndMessaging::*,
+    core::*,
 };
 use yandex_music::model::track::Track;
 
@@ -138,8 +143,7 @@ struct WindowSnapshot {
     pixels: Vec<u8>,
 }
 
-static LIVE_SNAPSHOT: LazyLock<Mutex<Option<WindowSnapshot>>> =
-    LazyLock::new(|| Mutex::new(None));
+static LIVE_SNAPSHOT: LazyLock<Mutex<Option<WindowSnapshot>>> = LazyLock::new(|| Mutex::new(None));
 static SNAPSHOT_BUSY: AtomicBool = AtomicBool::new(false);
 static SNAPSHOT_EPOCH: OnceLock<Instant> = OnceLock::new();
 static LAST_SNAPSHOT_MS: AtomicU64 = AtomicU64::new(0);
@@ -151,7 +155,10 @@ static LAST_LIVE_REQUEST_MS: AtomicU64 = AtomicU64::new(0);
 const SNAPSHOT_MIN_INTERVAL_MS: u64 = 1000;
 
 fn now_ms() -> u64 {
-    SNAPSHOT_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
+    SNAPSHOT_EPOCH
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_millis() as u64
 }
 
 /// The carousel, shared by the feeder (tracks, play state), the render thread
@@ -353,9 +360,7 @@ unsafe extern "system" fn subclass_proc(
             if wparam.0 as u32 != SIZE_MINIMIZED && w > 0 && h > 0 {
                 LAST_CLIENT_SIZE.store(pack_size(w, h), Ordering::Relaxed);
             }
-        } else if msg == WM_ACTIVATE
-            && (wparam.0 as u32 & 0xFFFF) == WA_INACTIVE
-        {
+        } else if msg == WM_ACTIVATE && (wparam.0 as u32 & 0xFFFF) == WA_INACTIVE {
             schedule_snapshot(hwnd, true);
         } else if msg == WM_SYSCOMMAND
             && (wparam.0 as u32 & 0xFFF0) == SC_MINIMIZE
@@ -681,7 +686,11 @@ fn set_iconic_bitmap(hwnd: HWND, msg: u32, bitmap: &CachedBitmap) -> LRESULT {
             DwmSetIconicLivePreviewBitmap(hwnd, hbitmap, None, 0)
         };
         if let Err(e) = result {
-            tracing::warn!(?e, live = msg != WM_DWMSENDICONICTHUMBNAIL, "thumbnail_set_iconic_failed");
+            tracing::warn!(
+                ?e,
+                live = msg != WM_DWMSENDICONICTHUMBNAIL,
+                "thumbnail_set_iconic_failed"
+            );
         }
     }
     LRESULT(0)
@@ -1281,7 +1290,7 @@ impl Slot {
     fn from_track(track: &Track) -> Self {
         Self {
             track_id: track.id.clone(),
-            cover: crate::api::models::cover_ref(track, COVER_PRESET),
+            cover: crate::model::cover_ref(track, COVER_PRESET),
         }
     }
 }

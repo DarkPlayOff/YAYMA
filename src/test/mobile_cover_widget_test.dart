@@ -6,7 +6,7 @@ import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/shell/views/layout/mobile_cover_swipe.dart';
 import 'package:yayma/src/features/shell/views/layout/mobile_full_player.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 const _coverTravel = 344.0;
 
@@ -95,6 +95,7 @@ class _Player {
       queueRevision: 0,
       currentTrack: _track(id),
       currentWaveSeeds: const [],
+      canResetWave: false,
     );
   }
 

@@ -21,7 +21,7 @@ import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/library/views/history_view.dart';
 import 'package:yayma/src/features/library/views/track_tile.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 class LibraryView extends StatefulWidget {
   const LibraryView({super.key});
@@ -534,7 +534,7 @@ class _LikedTracksTabState extends State<_LikedTracksTab> {
                       unawaited(PlaybackController.playLikedTrack(track.id)),
                   onTitleTap: () {
                     if (track.albumId != null) {
-                      navigateTo(AppSection.album, track.albumId);
+                      navigateTo(AppSection.album, track.albumId?.toString());
                     }
                   },
                 );
@@ -761,7 +761,7 @@ class _DislikedTracksTabState extends State<_DislikedTracksTab> {
                 onTap: () => unawaited(PlaybackController.playTrack(track.id)),
                 onTitleTap: () {
                   if (track.albumId != null) {
-                    navigateTo(AppSection.album, track.albumId);
+                    navigateTo(AppSection.album, track.albumId?.toString());
                   }
                 },
               );

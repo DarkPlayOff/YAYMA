@@ -7,8 +7,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
-import 'package:yayma/src/rust/api/content.dart' as rust;
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 class TrackDetailsDialog extends StatefulWidget {
   final String trackId;
@@ -51,7 +50,7 @@ class _TrackDetailsDialogState extends State<TrackDetailsDialog> {
     _detailsAsync = futureSignal(() async {
       final ctx = appContextSignal.value;
       if (ctx == null) return null;
-      return await rust.getTrackDetails(ctx: ctx, trackId: widget.trackId);
+      return await ctx.getTrackDetails(trackId: widget.trackId);
     });
   }
 

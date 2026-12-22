@@ -16,8 +16,7 @@ import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/library/views/track_tile.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
-import 'package:yayma/src/rust/api/content.dart' as rust;
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 class AlbumView extends StatefulWidget {
   final String? albumId;
@@ -43,7 +42,7 @@ class _AlbumViewState extends State<AlbumView> {
       if (id == null) return null;
       final ctx = appContextSignal.value;
       if (ctx == null) return null;
-      return await rust.getAlbumDetails(albumId: id, ctx: ctx);
+      return await ctx.getAlbumDetails(albumId: id);
     });
     unawaited(refreshLikedAlbums());
     _lastRefreshSeen = refreshRequestSignal.peek();
@@ -128,11 +127,7 @@ class _AlbumViewState extends State<AlbumView> {
             .toList();
 
         if (trackIds.isNotEmpty) {
-          await rust.downloadTracks(
-            ctx: ctx,
-            trackIds: trackIds,
-            toCache: true,
-          );
+          await ctx.downloadTracks(trackIds: trackIds, toCache: true);
           unawaited(refreshDownloadedTracks());
         }
 
@@ -327,7 +322,7 @@ class _AlbumViewState extends State<AlbumView> {
                           version: track.version,
                           isSpoofed: track.isSpoofed,
                           artists: track.artists,
-                          albumId: albumData.id,
+                          albumId: int.tryParse(albumData.id),
                           sheetCoverUrl: albumData.coverUrl,
                           leading: SizedBox(
                             width: 32,

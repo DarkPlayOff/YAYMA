@@ -11,7 +11,7 @@ import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
-import 'package:yayma/src/rust/api/rooms.dart';
+import 'package:yayma/src/rust_models.dart';
 
 /// Room entry point: create/join when idle, live room card when joined.
 /// Follows the app-wide overlay split (see AudioSettingsDialog): a drag sheet on
@@ -236,7 +236,7 @@ class _RoomInfo extends StatelessWidget {
         final pings = roomPingSignal();
         final state = roomStateSignal();
         final drift = roomDriftSignal();
-        final isHost = session.role == 'host';
+        final isHost = session.role == RoomRole.host;
         final track = state?.track;
 
         return Column(

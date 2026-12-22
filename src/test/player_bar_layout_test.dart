@@ -6,7 +6,7 @@ import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/playback/views/player_lyrics.dart';
 import 'package:yayma/src/features/shell/views/layout/mobile_mini_player.dart';
 import 'package:yayma/src/features/shell/views/layout/player_bar.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 SimpleTrackDto _track() => const SimpleTrackDto(
   id: 'a',
@@ -31,6 +31,7 @@ void _publishTrack() {
     queueRevision: 0,
     currentTrack: _track(),
     currentWaveSeeds: const [],
+    canResetWave: false,
   );
 }
 

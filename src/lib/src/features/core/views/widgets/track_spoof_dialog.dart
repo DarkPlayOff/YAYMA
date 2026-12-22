@@ -8,8 +8,7 @@ import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/app_error.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
-import 'package:yayma/src/rust/api/models.dart';
-import 'package:yayma/src/rust/api/simple.dart' as simple;
+import 'package:yayma/src/rust_models.dart';
 
 /// Manual FckCensor spoof editor for one entity (track by default).
 ///
@@ -92,11 +91,14 @@ class _TrackSpoofDialogState extends State<TrackSpoofDialog> {
 
   Future<void> _load() async {
     try {
-      final spoof = await simple.getEntitySpoof(
-        kind: 'track',
-        id: widget.trackId,
+      final spoof = await runRustFetch<EntitySpoofDto>(
+        (ctx) => ctx.entitySpoof(kind: SpoofKind.track, id: widget.trackId),
       );
       if (!mounted) return;
+      if (spoof == null) {
+        setState(() => _loading = false);
+        return;
+      }
       setState(() {
         _spoof = spoof;
         _titleController.text = spoof.title ?? '';
@@ -144,10 +146,9 @@ class _TrackSpoofDialogState extends State<TrackSpoofDialog> {
     try {
       final audioFilePath = _pickedAudioPath ?? (_clearAudioFile ? '' : null);
       final saved = await runRustAction(
-        (ctx) => simple.setEntitySpoof(
-          ctx: ctx,
+        (ctx) => ctx.setEntitySpoof(
           spoof: EntitySpoofDto(
-            kind: 'track',
+            kind: SpoofKind.track,
             id: widget.trackId,
             title: _titleController.text.trim().isEmpty
                 ? null
@@ -170,9 +171,8 @@ class _TrackSpoofDialogState extends State<TrackSpoofDialog> {
       if (!saved) return;
       if (_autoDisabled != spoof.autoDisabled) {
         final ok = await runRustAction(
-          (ctx) => simple.setSpoofAutoDisabled(
-            ctx: ctx,
-            kind: 'track',
+          (ctx) => ctx.setSpoofAutoDisabled(
+            kind: SpoofKind.track,
             id: widget.trackId,
             disabled: _autoDisabled,
           ),
@@ -193,8 +193,7 @@ class _TrackSpoofDialogState extends State<TrackSpoofDialog> {
 
   Future<void> _reset() async {
     final ok = await runRustAction(
-      (ctx) =>
-          simple.clearEntitySpoof(ctx: ctx, kind: 'track', id: widget.trackId),
+      (ctx) => ctx.clearEntitySpoof(kind: SpoofKind.track, id: widget.trackId),
     );
     if (!mounted || !ok) return;
     showAppSuccess('Своя подмена сброшена');

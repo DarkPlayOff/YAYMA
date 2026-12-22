@@ -1,8 +1,6 @@
 use serde::Deserialize;
 
-use crate::lyrics::CLIENT;
-use crate::lyrics::ParsedLine;
-use crate::lyrics::ttml;
+use crate::lyrics::{CLIENT, ParsedLine, ProviderError, ttml};
 
 const BASE_URL: &str = "https://lyrics-api.boidu.dev";
 
@@ -16,7 +14,7 @@ async fn fetch_ttml(
     title: &str,
     duration: i32,
     album: Option<&str>,
-) -> Result<Option<String>, ()> {
+) -> Result<Option<String>, ProviderError> {
     let mut req = CLIENT
         .get(format!("{BASE_URL}/getLyrics"))
         .query(&[("s", title), ("a", artist)]);
@@ -29,18 +27,18 @@ async fn fetch_ttml(
         req = req.query(&[("al", album)]);
     }
 
-    let resp = req.send().await.map_err(|_| ())?;
+    let resp = req.send().await.map_err(|_| ProviderError {})?;
     // 404 is the provider's normal "no lyrics for this track", not a failure.
     if matches!(resp.status(), reqwest::StatusCode::NOT_FOUND) {
         return Ok(None);
     }
     if !resp.status().is_success() {
-        return Err(());
+        return Err(ProviderError {});
     }
     resp.json::<TtmlResponse>()
         .await
         .map(|r| Some(r.ttml))
-        .map_err(|_| ())
+        .map_err(|_| ProviderError {})
 }
 
 pub async fn get_lyrics(
@@ -48,7 +46,7 @@ pub async fn get_lyrics(
     artist: &str,
     duration: i32,
     album: Option<&str>,
-) -> Result<Option<Vec<ParsedLine>>, ()> {
+) -> Result<Option<Vec<ParsedLine>>, ProviderError> {
     let Some(raw_ttml) = fetch_ttml(artist, title, duration, album).await? else {
         return Ok(None);
     };

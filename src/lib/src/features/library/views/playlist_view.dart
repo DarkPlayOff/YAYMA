@@ -21,8 +21,7 @@ import 'package:yayma/src/features/library/views/track_context_sheet.dart';
 import 'package:yayma/src/features/library/views/track_tile.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/playback/providers/wave_provider.dart';
-import 'package:yayma/src/rust/api/content.dart' as rust;
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 class PlaylistView extends StatefulWidget {
   final String? uid;
@@ -62,15 +61,13 @@ class _PlaylistViewState extends State<PlaylistView> {
         await Future<void>.delayed(const Duration(milliseconds: 300));
       }
 
-      final result = await rust.getPlaylistDetails(
-        ctx: ctx,
-        uid: u,
+      final result = await ctx.getPlaylistDetails(
         kind: k,
         query: query.isEmpty ? null : query,
       );
 
-      // Store metadata if loading is successful
-      if (result != null && query.isEmpty) {
+      // Store metadata for the unfiltered view.
+      if (query.isEmpty) {
         _playlistMetadata.value = result;
       }
 
@@ -284,11 +281,7 @@ class _PlaylistContentState extends State<_PlaylistContent> {
             .map((track) => track.id)
             .toList();
         if (trackIds.isNotEmpty) {
-          await rust.downloadTracks(
-            ctx: ctx,
-            trackIds: trackIds,
-            toCache: true,
-          );
+          await ctx.downloadTracks(trackIds: trackIds, toCache: true);
           unawaited(refreshDownloadedTracks());
         }
         if (!mounted) return;
@@ -377,10 +370,8 @@ class _PlaylistContentState extends State<_PlaylistContent> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
-                      onPressed: () => PlaybackController.playPlaylist(
-                        widget.playlist.uid.toString(),
-                        widget.playlist.kind,
-                      ),
+                      onPressed: () =>
+                          PlaybackController.playPlaylist(widget.playlist.kind),
                       icon: const Icon(
                         Icons.play_arrow_rounded,
                         semanticLabel: 'Слушать',
@@ -419,10 +410,8 @@ class _PlaylistContentState extends State<_PlaylistContent> {
               ]
             : [
                 M3EButton.icon(
-                  onPressed: () => PlaybackController.playPlaylist(
-                    widget.playlist.uid.toString(),
-                    widget.playlist.kind,
-                  ),
+                  onPressed: () =>
+                      PlaybackController.playPlaylist(widget.playlist.kind),
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: const Text('Слушать'),
                   size: M3EButtonSize.md,
@@ -689,14 +678,11 @@ class _TrackTile extends StatelessWidget {
           onPressed: onRemove,
         ),
       ],
-      onTap: () => PlaybackController.playPlaylistTrack(
-        playlist.uid.toString(),
-        playlist.kind,
-        track.id,
-      ),
+      onTap: () =>
+          PlaybackController.playPlaylistTrack(playlist.kind, track.id),
       onTitleTap: () {
         if (track.albumId != null) {
-          navigateTo(AppSection.album, track.albumId);
+          navigateTo(AppSection.album, track.albumId?.toString());
         }
       },
     );

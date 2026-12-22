@@ -40,7 +40,7 @@ class _HomeCoverWidgetState extends State<HomeCoverWidget> {
               ? SystemMouseCursors.click
               : SystemMouseCursors.basic,
           onTap: meta.albumId != null
-              ? () => navigateTo(AppSection.album, meta.albumId)
+              ? () => navigateTo(AppSection.album, meta.albumId?.toString())
               : null,
           child: AnimatedScale(
             scale: isPlaying ? 1.0 : AppCoverMotion.largePausedScale,

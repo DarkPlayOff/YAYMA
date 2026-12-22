@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yayma/src/features/playback/views/queue_panel.dart';
-import 'package:yayma/src/rust/api/rooms.dart';
+import 'package:yayma/src/rust_models.dart';
 
 RoomQueueItemDto _item(String id) =>
     RoomQueueItemDto(trackId: id, title: id, artists: '', durationMs: 1000);

@@ -25,9 +25,9 @@ import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/features/settings/views/lyrics_providers_dialog.dart';
 import 'package:yayma/src/features/settings/views/room_server_dialog.dart';
-import 'package:yayma/src/rust/api/content.dart' as rust;
-import 'package:yayma/src/rust/api/models.dart' show SpoofInfoDto;
-import 'package:yayma/src/rust/api/simple.dart' as simple;
+import 'package:yayma/src/rust/api/bootstrap.dart';
+import 'package:yayma/src/rust/api/settings.dart';
+import 'package:yayma/src/rust_models.dart' show SpoofInfoDto;
 
 class SettingsView extends StatefulWidget {
   const SettingsView({super.key});
@@ -61,30 +61,30 @@ class _SettingsViewState extends State<SettingsView> {
     _pathSignal = futureSignal(() async {
       final ctx = appContextSignal.value;
       if (ctx == null) return null;
-      return await rust.getDownloadPath(ctx: ctx);
+      return await ctx.getDownloadPath();
     });
     _cacheSizeSignal = futureSignal(() async {
       final ctx = appContextSignal.value;
       if (ctx == null) return 0;
-      return await simple.getCacheSize(ctx: ctx);
+      return await ctx.getCacheSize();
     });
     _trackCacheSizeSignal = futureSignal(() async {
       final ctx = appContextSignal.value;
       if (ctx == null) return 0;
-      return await simple.getTrackCacheSize(ctx: ctx);
+      return await ctx.getTrackCacheSize();
     });
     _versionSignal = futureSignal(() async {
-      return await simple.getAppVersion();
+      return await getAppVersion();
     });
     _discordRpcSignal = futureSignal(() async {
       final ctx = appContextSignal.value;
       if (ctx == null) return false;
-      return await simple.isDiscordRpcEnabled(ctx: ctx);
+      return ctx.discordRpcEnabled;
     });
     _customTitlebarSignal = futureSignal(() async {
       final ctx = appContextSignal.value;
       if (ctx == null) return true;
-      return await simple.isCustomTitlebarEnabled(ctx: ctx);
+      return await ctx.customTitlebarEnabled();
     });
     _autoHideNavbarSignal = futureSignal(
       () => Future.value(autoHideNavbarSignal.value),
@@ -95,23 +95,23 @@ class _SettingsViewState extends State<SettingsView> {
     _updateCheckSignal = futureSignal(() async {
       final ctx = appContextSignal.value;
       if (ctx == null) return true;
-      return await simple.isUpdateCheckEnabled(ctx: ctx);
+      return await ctx.updateCheckEnabled();
     });
     _fckInfoSignal = futureSignal(() async {
-      return await simple.getSpoofInfo();
+      return await spoofInfo();
     });
   }
 
   Future<void> _toggleDiscordRpc(bool enabled) async {
     final ok = await runRustAction(
-      (ctx) => simple.setDiscordRpcEnabled(ctx: ctx, enabled: enabled),
+      (ctx) => ctx.setDiscordRpcEnabled(enabled: enabled),
     );
     if (ok) unawaited(_discordRpcSignal.refresh());
   }
 
   Future<void> _toggleCustomTitlebar(bool enabled) async {
     final ok = await runRustAction(
-      (ctx) => simple.setCustomTitlebarEnabled(ctx: ctx, enabled: enabled),
+      (ctx) => ctx.setCustomTitlebarEnabled(enabled: enabled),
     );
     if (!ok) return;
     unawaited(_customTitlebarSignal.refresh());
@@ -120,7 +120,7 @@ class _SettingsViewState extends State<SettingsView> {
 
   Future<void> _toggleAutoHideNavbar(bool enabled) async {
     final ok = await runRustAction(
-      (ctx) => simple.setAutoHideNavbarEnabled(ctx: ctx, enabled: enabled),
+      (ctx) => ctx.setAutoHideNavbarEnabled(enabled: enabled),
     );
     if (!ok) return;
     autoHideNavbarSignal.value = enabled;
@@ -129,7 +129,7 @@ class _SettingsViewState extends State<SettingsView> {
 
   Future<void> _toggleCloseToTray(bool enabled) async {
     final ok = await runRustAction(
-      (ctx) => simple.setCloseToTrayEnabled(ctx: ctx, enabled: enabled),
+      (ctx) => ctx.setCloseToTrayEnabled(enabled: enabled),
     );
     if (!ok) return;
     closeToTraySignal.value = enabled;
@@ -138,31 +138,25 @@ class _SettingsViewState extends State<SettingsView> {
 
   Future<void> _toggleUpdateCheck(bool enabled) async {
     final ok = await runRustAction(
-      (ctx) => simple.setUpdateCheckEnabled(ctx: ctx, enabled: enabled),
+      (ctx) => ctx.setUpdateCheckEnabled(enabled: enabled),
     );
     if (ok) unawaited(_updateCheckSignal.refresh());
   }
 
   Future<void> _toggleVibeVisibility(bool enabled) async {
     vibeVisibleSignal.value = enabled;
-    await runRustAction(
-      (ctx) => simple.setVibeAnimationEnabled(ctx: ctx, enabled: enabled),
-    );
+    await runRustAction((ctx) => ctx.setVibeAnimationEnabled(enabled: enabled));
   }
 
   Future<void> _saveVibeRenderScale(double scale) async {
     final normalized = scale.clamp(minVibeRenderScale, maxVibeRenderScale);
     vibeRenderScaleSignal.value = normalized;
-    await runRustAction(
-      (ctx) => simple.setVibeRenderScale(ctx: ctx, scale: normalized),
-    );
+    await runRustAction((ctx) => ctx.setVibeRenderScale(scale: normalized));
   }
 
   Future<void> _saveVibeStyle(VibeStyle style) async {
     vibeStyleSignal.value = style;
-    await runRustAction(
-      (ctx) => simple.setVibeStyle(ctx: ctx, style: style.name),
-    );
+    await runRustAction((ctx) => ctx.setVibeStyle(style: style));
   }
 
   String _vibeStyleSubtitle(VibeStyle style) => switch (style) {
@@ -174,9 +168,7 @@ class _SettingsViewState extends State<SettingsView> {
   Future<void> _pickPath() async {
     final result = await FilePicker.getDirectoryPath();
     if (result == null) return;
-    final ok = await runRustAction(
-      (ctx) => rust.setDownloadPath(ctx: ctx, path: result),
-    );
+    final ok = await runRustAction((ctx) => ctx.setDownloadPath(path: result));
     if (ok) unawaited(_pathSignal.refresh());
   }
 
@@ -193,7 +185,7 @@ class _SettingsViewState extends State<SettingsView> {
   }
 
   Future<void> _clearCache() async {
-    final ok = await runRustAction((ctx) => simple.clearCache(ctx: ctx));
+    final ok = await runRustAction((ctx) => ctx.clearCache());
     if (!ok) return;
     RustCachedImage.clearPathCache();
     unawaited(_cacheSizeSignal.refresh());
@@ -201,7 +193,7 @@ class _SettingsViewState extends State<SettingsView> {
   }
 
   Future<void> _clearTrackCache() async {
-    final ok = await runRustAction((ctx) => simple.clearTrackCache(ctx: ctx));
+    final ok = await runRustAction((ctx) => ctx.clearTrackCache());
     if (!ok) return;
     unawaited(_trackCacheSizeSignal.refresh());
     // Also notify the downloaded tracks signal
@@ -405,7 +397,9 @@ class _SettingsViewState extends State<SettingsView> {
       SignalBuilder(
         builder: (context) {
           final override = roomServerSignal.value.trim();
-          final server = override.isNotEmpty ? override : roomServerUrl;
+          final server = override.isNotEmpty
+              ? override
+              : roomServerDefaultSignal.value;
           return _SettingItem(
             title: 'Сервер комнат',
             subtitle: server.isEmpty
@@ -460,9 +454,7 @@ class _SettingsViewState extends State<SettingsView> {
 
   Future<void> _saveCrossfade(bool enabled) async {
     crossfadeEnabledSignal.value = enabled;
-    await runRustAction(
-      (ctx) => simple.setCrossfade(ctx: ctx, enabled: enabled),
-    );
+    await runRustAction((ctx) => ctx.setCrossfade(enabled: enabled));
   }
 
   List<Widget> _buildFckCensor() {
@@ -522,7 +514,7 @@ class _SettingsViewState extends State<SettingsView> {
   Future<void> _saveFckEnabled(bool enabled) async {
     fckEnabledSignal.value = enabled;
     final ok = await runRustAction(
-      (ctx) => simple.setFckEnabled(ctx: ctx, enabled: enabled),
+      (ctx) => ctx.setSpoofEnabled(enabled: enabled),
     );
     if (!ok) fckEnabledSignal.value = !enabled;
     unawaited(_fckInfoSignal.refresh());
@@ -531,15 +523,13 @@ class _SettingsViewState extends State<SettingsView> {
   Future<void> _saveFckLiteMode(bool enabled) async {
     fckLiteModeSignal.value = enabled;
     final ok = await runRustAction(
-      (ctx) => simple.setFckLiteMode(ctx: ctx, enabled: enabled),
+      (ctx) => ctx.setSpoofLiteMode(enabled: enabled),
     );
     if (!ok) fckLiteModeSignal.value = !enabled;
   }
 
   Future<void> _refreshFckList() async {
-    final ok = await runRustAction(
-      (ctx) => simple.refreshFckRemoteList(ctx: ctx),
-    );
+    final ok = await runRustAction((ctx) => ctx.refreshSpoofRemoteList());
     unawaited(_fckInfoSignal.refresh());
     if (!mounted) return;
     if (ok) {
@@ -551,9 +541,7 @@ class _SettingsViewState extends State<SettingsView> {
 
   Future<void> _saveAiContentReduction(bool enabled) async {
     aiContentReductionSignal.value = enabled;
-    await runRustAction(
-      (ctx) => simple.setAiContentReduction(ctx: ctx, enabled: enabled),
-    );
+    await runRustAction((ctx) => ctx.setAiContentReduction(enabled: enabled));
   }
 
   List<Widget> _buildDesktopAppearance() {

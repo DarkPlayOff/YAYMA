@@ -1,4 +1,5 @@
-use crate::api::models::{AppError, TrackArtistDto};
+use crate::error::AppError;
+use crate::model::TrackArtistDto;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -698,7 +699,10 @@ mod tests {
         let removed = db.prune_expired().await.expect("prune expired");
         assert_eq!(removed, vec!["/tmp/old".to_string()]);
         assert!(
-            db.get_cache_metadata("old").await.expect("query old").is_none()
+            db.get_cache_metadata("old")
+                .await
+                .expect("query old")
+                .is_none()
         );
         assert!(
             db.get_cache_metadata("fresh")
@@ -728,5 +732,4 @@ mod tests {
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 }

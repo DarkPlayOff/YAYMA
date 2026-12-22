@@ -3,8 +3,8 @@
 //! The Dart login dialog only renders state; HTTP and JSON handling lives in
 //! the `yandex-music` crate, this module only maps its types to the FRB DTOs.
 
-use crate::api::auth::{DeviceCodeDto, DeviceTokenDto};
-use crate::api::models::AppError;
+use crate::error::AppError;
+use crate::model::{DeviceCodeDto, DeviceTokenDto};
 use yandex_music::api::oauth::device::{self, DeviceToken};
 
 const CLIENT_ID: &str = "23cabbbdc6cd418abb4b39c32c41195d";

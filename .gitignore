@@ -46,10 +46,8 @@ app.*.map.json
 /android/app/release
 
 # Flutter Rust Bridge (FRB) Generated Files
-src/lib/src/rust/frb_generated*
-src/lib/src/rust/api/
+src/lib/src/rust/
 src/rust/src/frb_generated*
-src/lib/src/rust/api/simple.dart
 
 # Riverpod & Freezed Generated Files
 *.g.dart

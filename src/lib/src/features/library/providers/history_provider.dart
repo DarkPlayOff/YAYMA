@@ -1,7 +1,6 @@
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
-import 'package:yayma/src/rust/api/models.dart';
-import 'package:yayma/src/rust/api/playback.dart';
+import 'package:yayma/src/rust_models.dart';
 
 /// Page size for the history list, matching the liked-tracks batching.
 const int historyPageSize = 50;
@@ -33,9 +32,8 @@ Future<void> _loadHistoryPage() async {
   isHistoryLoadingSignal.value = true;
   try {
     final offset = historyTracksSignal.value.length;
-    final page = await runRustFetch(
-      (ctx) => getHistory(
-        ctx: ctx,
+    final page = await runRustFetch<List<SimpleTrackDto>>(
+      (ctx) => ctx.getHistory(
         offset: BigInt.from(offset),
         limit: BigInt.from(historyPageSize),
       ),

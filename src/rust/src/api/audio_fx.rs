@@ -1,119 +1,91 @@
-use crate::api::models::{AudioEffectDto, AudioQuality, BandDto, EffectParamDto, EqualizerDto};
-use crate::app::{AppContext, SETTINGS_CHANGED};
-use crate::audio::commands::AudioMessage;
+//! Bridge methods for audio quality, equalizer, DSP effects and output
+//! devices. All logic lives in `crate::audio::fx::control`.
 
-pub async fn get_audio_quality(ctx: &AppContext) -> AudioQuality {
-    ctx.core.api.get_quality()
-}
+use crate::app::AppContext;
+use crate::error::AppError;
+use crate::model::{AudioDeviceDto, AudioEffectDto, AudioQuality, EqualizerDto};
 
-pub async fn set_audio_quality(ctx: &AppContext, quality: AudioQuality) {
-    ctx.core.api.set_quality(quality);
-    SETTINGS_CHANGED.notify_one();
-    let _ = ctx.audio.tx.send(AudioMessage::ReloadCurrentTrack).await;
-}
-
-pub async fn set_vibe_palette(ctx: &AppContext, colors: Vec<f32>) {
-    if let Ok(mut vibe) = ctx.audio.signals.monitor.vibe.try_lock() {
-        vibe.set_palette(colors);
-        // The palette is re-pushed exactly when the current track's cover
-        // (and so its color scheme) changes, i.e. on every track change —
-        // piggyback on that to also reset the audio-reactive envelopes so
-        // the new track isn't judged against the previous one's loudness.
-        vibe.reset_audio_envelopes();
-    }
-}
-
-pub async fn get_equalizer(ctx: &AppContext) -> Option<EqualizerDto> {
-    let guard = ctx.audio.effect_handles.read();
-    let eq = guard.get("eq")?;
-
-    let mut bands = Vec::new();
-    for i in 0..eq.param_count() {
-        bands.push(BandDto {
-            frequency: crate::audio::fx::modules::eq::EQ_FREQUENCIES[i],
-            gain_db: eq.get_param(i),
-            index: i as u32,
-        });
+impl AppContext {
+    /// Current streaming quality preference.
+    #[flutter_rust_bridge::frb(sync, getter)]
+    pub fn audio_quality(&self) -> AudioQuality {
+        crate::audio::fx::control::audio_quality(self)
     }
 
-    Some(EqualizerDto {
-        enabled: eq.is_enabled(),
-        bands,
-    })
-}
-
-pub async fn set_equalizer_enabled(ctx: &AppContext, enabled: bool) {
-    let guard = ctx.audio.effect_handles.read();
-    if let Some(eq) = guard.get("eq") {
-        eq.set_enabled(enabled);
-        SETTINGS_CHANGED.notify_one();
+    /// Changes the streaming quality and reloads the current track.
+    pub async fn set_audio_quality(&self, quality: AudioQuality) -> Result<(), AppError> {
+        crate::audio::fx::control::set_audio_quality(self, quality).await
     }
-}
 
-pub async fn set_equalizer_band(ctx: &AppContext, index: u32, gain_db: f32) {
-    let guard = ctx.audio.effect_handles.read();
-    if let Some(eq) = guard.get("eq") {
-        eq.set_param(index as usize, gain_db);
-        SETTINGS_CHANGED.notify_one();
+    /// Pushes a new palette (cover-derived colors) to the vibe background.
+    pub async fn set_vibe_palette(&self, colors: Vec<f32>) {
+        crate::audio::fx::control::set_vibe_palette(self, colors);
     }
-}
 
-pub async fn get_audio_effects(ctx: &AppContext) -> Vec<AudioEffectDto> {
-    let guard = ctx.audio.effect_handles.read();
-
-    let mut effects = Vec::new();
-    for (id, handle) in guard.iter() {
-        if id == "eq" || id == "monitor" || id == "fade" {
-            continue;
-        }
-        let mut params = Vec::new();
-        let info = handle.params.info();
-        for (i, p) in info.iter().enumerate() {
-            params.push(EffectParamDto {
-                name: p.name.to_string(),
-                value: handle.get_param(i),
-                default_value: p.default,
-                min: p.min,
-                max: p.max,
-                step: p.step,
-                unit: p.unit.to_string(),
-                index: i as u32,
-            });
-        }
-        effects.push(AudioEffectDto {
-            id: id.clone(),
-            name: handle.name.clone(),
-            enabled: handle.is_enabled(),
-            params,
-        });
+    /// Current equalizer snapshot.
+    pub async fn get_equalizer(&self) -> Result<EqualizerDto, AppError> {
+        crate::audio::fx::control::get_equalizer(self)
     }
-    effects.sort_by(|a, b| a.name.cmp(&b.name));
-    effects
-}
 
-pub async fn reset_effect(ctx: &AppContext, id: String) {
-    let guard = ctx.audio.effect_handles.read();
-    if let Some(h) = guard.get(&id) {
-        let info = h.params.info();
-        for (i, p) in info.iter().enumerate() {
-            h.set_param(i, p.default);
-        }
-        SETTINGS_CHANGED.notify_one();
+    /// Enables or disables the equalizer and returns the updated snapshot.
+    pub async fn set_equalizer_enabled(&self, enabled: bool) -> Result<EqualizerDto, AppError> {
+        crate::audio::fx::control::set_equalizer_enabled(self, enabled)
     }
-}
 
-pub async fn set_effect_enabled(ctx: &AppContext, id: String, enabled: bool) {
-    let guard = ctx.audio.effect_handles.read();
-    if let Some(h) = guard.get(&id) {
-        h.set_enabled(enabled);
-        SETTINGS_CHANGED.notify_one();
+    /// Sets one equalizer band gain (dB) and returns the updated snapshot.
+    pub async fn set_equalizer_band(
+        &self,
+        index: u32,
+        gain_db: f32,
+    ) -> Result<EqualizerDto, AppError> {
+        crate::audio::fx::control::set_equalizer_band(self, index, gain_db)
     }
-}
 
-pub async fn set_effect_param(ctx: &AppContext, id: String, index: u32, value: f32) {
-    let guard = ctx.audio.effect_handles.read();
-    if let Some(h) = guard.get(&id) {
-        h.set_param(index as usize, value);
-        SETTINGS_CHANGED.notify_one();
+    /// Resets all equalizer bands to defaults in one call and returns the
+    /// updated snapshot.
+    pub async fn reset_equalizer(&self) -> Result<EqualizerDto, AppError> {
+        crate::audio::fx::control::reset_equalizer(self)
+    }
+
+    /// All user-visible DSP effects (equalizer, monitor and fade excluded).
+    pub async fn get_audio_effects(&self) -> Vec<AudioEffectDto> {
+        crate::audio::fx::control::get_audio_effects(self)
+    }
+
+    /// Enables or disables one DSP effect and returns its updated snapshot.
+    pub async fn set_effect_enabled(
+        &self,
+        id: String,
+        enabled: bool,
+    ) -> Result<AudioEffectDto, AppError> {
+        crate::audio::fx::control::set_effect_enabled(self, id, enabled)
+    }
+
+    /// Sets one DSP effect parameter and returns the effect's updated
+    /// snapshot.
+    pub async fn set_effect_param(
+        &self,
+        id: String,
+        index: u32,
+        value: f32,
+    ) -> Result<AudioEffectDto, AppError> {
+        crate::audio::fx::control::set_effect_param(self, id, index, value)
+    }
+
+    /// Resets one DSP effect to its factory defaults and returns the updated
+    /// snapshot.
+    pub async fn reset_effect(&self, id: String) -> Result<AudioEffectDto, AppError> {
+        crate::audio::fx::control::reset_effect(self, id)
+    }
+
+    /// Available audio output devices (empty on Linux, where routing belongs
+    /// to the sound server).
+    pub async fn get_audio_devices(&self) -> Vec<AudioDeviceDto> {
+        crate::audio::fx::control::audio_devices(self)
+    }
+
+    /// Selects an audio output device (`None` = system default).
+    pub async fn set_audio_device(&self, device_id: Option<String>) -> Result<(), AppError> {
+        crate::audio::fx::control::set_audio_device(self, device_id).await
     }
 }

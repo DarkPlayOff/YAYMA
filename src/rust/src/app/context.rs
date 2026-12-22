@@ -1,4 +1,3 @@
-use crate::api::simple::AppEvent;
 use crate::audio::commands::AudioMessage;
 use crate::audio::fx::EffectHandle;
 use crate::audio::signals::AudioSignals;
@@ -6,6 +5,7 @@ use crate::audio::state::SystemState;
 use crate::db::AppDatabase;
 use crate::frb_generated::StreamSink;
 use crate::http::ApiService;
+use crate::model::AppEvent;
 use crate::storage::cache::{HttpCache, TrackCache};
 use foldhash::HashMap;
 use parking_lot::RwLock as StdRwLock;

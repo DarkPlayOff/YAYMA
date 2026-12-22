@@ -305,9 +305,7 @@ impl StreamManager {
                         Some(alt_id) => self.api.fetch_track_stream_info(alt_id).await,
                         None => Err(err),
                     }
-                    .map_err(|e| {
-                        Box::<dyn std::error::Error + Send + Sync>::from(e.to_string())
-                    })?
+                    .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(e.to_string()))?
                 }
             };
             self.url_cache.insert(

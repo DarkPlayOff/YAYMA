@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 use super::{clean_artist, clean_title, string_similarity};
-use crate::lyrics::{CLIENT, ParsedLine, lrc};
+use crate::lyrics::{CLIENT, ParsedLine, ProviderError, lrc};
 
 #[derive(Debug, Deserialize)]
 struct Track {
@@ -20,7 +20,7 @@ async fn search(
     track_name: Option<&str>,
     artist_name: Option<&str>,
     album_name: Option<&str>,
-) -> Result<Vec<Track>, ()> {
+) -> Result<Vec<Track>, ProviderError> {
     let mut req = CLIENT.get("https://lrclib.net/api/search");
     if let Some(t) = track_name {
         req = req.query(&[("track_name", t)]);
@@ -32,17 +32,19 @@ async fn search(
         req = req.query(&[("album_name", a)]);
     }
 
-    let resp = req.send().await.map_err(|_| ())?;
+    let resp = req.send().await.map_err(|_| ProviderError {})?;
     // 404 means "no matches", the same answer an empty result list gives.
     if matches!(resp.status(), reqwest::StatusCode::NOT_FOUND) {
         return Ok(Vec::new());
     }
     if !resp.status().is_success() {
-        return Err(());
+        return Err(ProviderError {});
     }
-    let text = resp.text().await.map_err(|_| ())?;
-    let serde_json::Value::Array(entries) = serde_json::from_str(&text).map_err(|_| ())? else {
-        return Err(());
+    let text = resp.text().await.map_err(|_| ProviderError {})?;
+    let serde_json::Value::Array(entries) =
+        serde_json::from_str(&text).map_err(|_| ProviderError {})?
+    else {
+        return Err(ProviderError {});
     };
     // Deserialize each entry individually so one malformed row (known to
     // happen with LrcLib's community-submitted data) doesn't discard every
@@ -53,7 +55,11 @@ async fn search(
         .collect())
 }
 
-async fn query_lyrics(artist: &str, title: &str, album: Option<&str>) -> Result<Vec<Track>, ()> {
+async fn query_lyrics(
+    artist: &str,
+    title: &str,
+    album: Option<&str>,
+) -> Result<Vec<Track>, ProviderError> {
     let cleaned_title = clean_title(title);
     let cleaned_artist = clean_artist(artist);
     let has_lyrics = |t: &Track| t.synced_lyrics.is_some() || t.plain_lyrics.is_some();
@@ -164,7 +170,7 @@ pub async fn get_lyrics(
     artist: &str,
     duration: i32,
     album: Option<&str>,
-) -> Result<Option<Vec<ParsedLine>>, ()> {
+) -> Result<Option<Vec<ParsedLine>>, ProviderError> {
     let tracks = query_lyrics(artist, title, album).await?;
     let Some(index) = best_matching(&tracks, duration, title, artist) else {
         return Ok(None);

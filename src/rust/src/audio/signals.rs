@@ -39,7 +39,7 @@ pub struct AudioSignals {
     pub current_wave_seeds: Signal<Vec<String>>,
     /// Projection of the active playback context, kept in sync with
     /// QueueManager's playback_context (and the wave extension path).
-    pub playback_context: Signal<Option<crate::api::models::PlaybackContextDto>>,
+    pub playback_context: Signal<Option<crate::model::playback::PlaybackContextDto>>,
     /// Crossfade length in milliseconds (0 = strict gapless without overlap).
     /// Written by the settings API (and the startup loader), read by the
     /// controller's monitor trigger and the crossfade path.

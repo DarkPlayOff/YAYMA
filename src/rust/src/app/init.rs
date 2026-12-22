@@ -79,13 +79,15 @@ async fn initialize_services(
 ) -> Result<AppContext, Box<dyn std::error::Error + Send + Sync>> {
     let api_arc = Arc::new(api);
     let event_sink: Arc<
-        tokio::sync::OnceCell<crate::frb_generated::StreamSink<crate::api::simple::AppEvent>>,
+        tokio::sync::OnceCell<crate::frb_generated::StreamSink<crate::model::AppEvent>>,
     > = Arc::new(tokio::sync::OnceCell::new());
     let error_reporter: Arc<dyn Fn(String) + Send + Sync> = {
         let event_sink = event_sink.clone();
         Arc::new(move |msg| {
             if let Some(sink) = event_sink.get() {
-                let _ = sink.add(crate::api::simple::AppEvent::Error(msg));
+                let _ = sink.add(crate::model::AppEvent::Error {
+                    error: crate::error::AppError::Unknown(msg),
+                });
             }
         })
     };

@@ -1,11 +1,18 @@
 pub mod lrc;
 pub mod providers;
+pub mod service;
 pub mod timeline;
 pub mod ttml;
 
-use crate::api::models::{LyricsLineDto, LyricsWordDto};
+pub use crate::model::LyricsProviderId as ProviderId;
+use crate::model::{LyricsLineDto, LyricsWordDto};
 use std::sync::LazyLock;
 use std::time::Duration;
+
+/// A third-party lyrics provider could not be reached or answered with an
+/// unusable payload; distinct from "provider has no lyrics".
+#[derive(Debug, Clone, Copy)]
+pub struct ProviderError {}
 
 /// A single parsed lyric line with optional word-level (karaoke) timing, in
 /// seconds. The common intermediate representation every provider converges
@@ -82,65 +89,12 @@ pub struct LyricsQuery {
     pub album: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ProviderId {
-    Yandex,
-    LrcLib,
-    LrcMux,
-    BetterLyrics,
-}
-
-impl ProviderId {
-    /// All providers, in the priority order they're actually queried in
-    /// (word-sync-capable first). Used to list them for the enable/disable
-    /// setting — the order itself isn't user-editable.
-    pub const ALL: [ProviderId; 4] = [
-        ProviderId::BetterLyrics,
-        ProviderId::LrcMux,
-        ProviderId::Yandex,
-        ProviderId::LrcLib,
-    ];
-
-    pub fn key(&self) -> &'static str {
-        match self {
-            ProviderId::Yandex => "yandex",
-            ProviderId::LrcLib => "lrclib",
-            ProviderId::LrcMux => "lrcmux",
-            ProviderId::BetterLyrics => "betterlyrics",
-        }
-    }
-
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            ProviderId::Yandex => "Яндекс Музыка",
-            ProviderId::LrcLib => "LrcLib",
-            ProviderId::LrcMux => "LrcMux",
-            ProviderId::BetterLyrics => "BetterLyrics",
-        }
-    }
-
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|p| p.key() == key)
-    }
-
-    /// True if the provider can return word-level (karaoke) timing at all.
-    /// Line-sync-only providers are never worth racing for word sync.
-    /// LrcLib counts too: some of its entries carry Enhanced LRC
-    /// (`<mm:ss.xx>`-tagged) synced lyrics with per-word timing.
-    pub fn supports_word_sync(&self) -> bool {
-        matches!(
-            self,
-            ProviderId::BetterLyrics | ProviderId::LrcMux | ProviderId::LrcLib
-        )
-    }
-}
-
 /// Queries a single third-party provider (everything except [`ProviderId::Yandex`],
 /// which needs the authenticated `ApiService` and is handled by the caller).
 pub async fn fetch_from_provider(
     provider: ProviderId,
     query: &LyricsQuery,
-) -> Result<Option<Vec<ParsedLine>>, ()> {
+) -> Result<Option<Vec<ParsedLine>>, ProviderError> {
     let album = query.album.as_deref();
     match provider {
         ProviderId::Yandex => Ok(None),

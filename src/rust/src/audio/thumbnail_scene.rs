@@ -325,8 +325,9 @@ fn bilinear(level: &Level, column: Tap, row: Tap) -> [f32; 4] {
     let px = &level.px;
     // One packed read per tap instead of four checked byte loads.
     let tap = |offset: usize| -> u32 {
-        px.get(i + offset..i + offset + 4)
-            .map_or(0, |bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        px.get(i + offset..i + offset + 4).map_or(0, |bytes| {
+            u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+        })
     };
     let (top_left, top_right, bottom_left, bottom_right) =
         (tap(0), tap(right), tap(below), tap(below + right));
@@ -383,7 +384,14 @@ pub fn paint(frame: &Frame, width: u32, height: u32, out: &mut [u8]) {
     }
 }
 
-fn draw(out: &mut [u8], width: u32, height: u32, sprite: &Sprite, unit: f32, columns: &mut Vec<Column>) {
+fn draw(
+    out: &mut [u8],
+    width: u32,
+    height: u32,
+    sprite: &Sprite,
+    unit: f32,
+    columns: &mut Vec<Column>,
+) {
     let side = sprite.side * unit;
     if side < 1.0 {
         return;
@@ -1594,7 +1602,11 @@ mod tests {
         let middle = height as usize / 2;
         assert_eq!(alpha_at(width as usize / 2, middle), 255);
         assert_eq!(alpha_at(0, middle), 255, "left neighbour cut at the edge");
-        assert_eq!(alpha_at(width as usize - 1, middle), 255, "right neighbour cut");
+        assert_eq!(
+            alpha_at(width as usize - 1, middle),
+            255,
+            "right neighbour cut"
+        );
         assert_eq!(alpha_at(0, 0), 0);
         assert_eq!(alpha_at(width as usize - 1, 0), 0);
     }

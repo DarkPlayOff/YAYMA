@@ -186,7 +186,7 @@ impl YandexProvider {
                                 crate::spoof::album_cover_source(&album_id.to_string())
                             {
                                 for t in &mut ordered {
-                                    if crate::api::models::cover_ref(t, "600x600").is_none() {
+                                    if crate::model::cover_ref(t, "600x600").is_none() {
                                         t.og_image = Some(cover.clone());
                                     }
                                 }

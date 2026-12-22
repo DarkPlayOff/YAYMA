@@ -7,6 +7,8 @@ $stampFile = Join-Path $PSScriptRoot ".codegen-stamp"
 # Files that can change the generated FRB bindings or freezed/json_serializable output.
 $watched = @(
     Get-ChildItem -Path (Join-Path $srcRoot "rust\src\api") -Recurse -Filter "*.rs" -File
+    Get-ChildItem -Path (Join-Path $srcRoot "rust\src\model") -Recurse -Filter "*.rs" -File
+    Get-Item (Join-Path $srcRoot "rust\src\error.rs") -ErrorAction SilentlyContinue
     Get-Item (Join-Path $srcRoot "flutter_rust_bridge.yaml") -ErrorAction SilentlyContinue
     Get-ChildItem -Path (Join-Path $srcRoot "lib") -Recurse -Filter "*.dart" -File |
         Where-Object {
@@ -26,7 +28,7 @@ if ((Test-Path $stampFile) -and $latest) {
 }
 
 if (-not $needsRun) {
-    Write-Host "codegen-if-needed: no changes under src/rust/src/api or src/lib since last run, skipping."
+    Write-Host "codegen-if-needed: no changes under src/rust/src/{api,model}, error.rs or src/lib since last run, skipping."
     exit 0
 }
 

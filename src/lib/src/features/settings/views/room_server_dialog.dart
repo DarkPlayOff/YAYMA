@@ -3,12 +3,10 @@ import 'dart:io';
 
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
-import 'package:yayma/src/rust/api/simple.dart' as simple;
 
 /// Lets the user point rooms at their own server. An empty field restores the
 /// address baked in at build time, which is what a release ships with.
@@ -52,29 +50,13 @@ class _RoomServerDialogState extends State<RoomServerDialog> {
 
   Future<void> _save() async {
     final url = _url.text.trim();
-    // The Rust side rejects anything that is not ws(s)://, but saying why here
-    // beats a silent no-op.
-    if (url.isNotEmpty && !url.startsWith('ws://') && !url.startsWith('wss://')) {
-      showAppWarning('Адрес должен начинаться с ws:// или wss://');
-      return;
-    }
-    // A bare host connects to `/`, not to the room endpoint, and the failure
-    // ("Не удалось подключиться") says nothing about the missing path.
-    final parsed = url.isEmpty ? null : Uri.tryParse(url);
-    if (parsed != null && (parsed.path.isEmpty || parsed.path == '/')) {
-      showAppWarning('Укажите полный адрес с путём, например wss://host/ws');
-      return;
-    }
+    // Validation lives in Rust (`set_room_server`) and reports a user-facing
+    // `AppError::InvalidInput` through the shared error handler.
     setState(() => _saving = true);
-    final ok = await runRustAction(
-      (ctx) => simple.setRoomServer(ctx: ctx, url: url),
-    );
+    final ok = await runRustAction((ctx) => ctx.setRoomServer(url: url));
     if (!mounted) return;
     setState(() => _saving = false);
-    if (!ok) {
-      showAppWarning('Не удалось сохранить адрес');
-      return;
-    }
+    if (!ok) return;
     roomServerSignal.value = url;
     Navigator.pop(context);
   }
@@ -108,9 +90,9 @@ class _RoomServerDialogState extends State<RoomServerDialog> {
             autocorrect: false,
             enableSuggestions: false,
             decoration: InputDecoration(
-              hintText: roomServerUrl.isEmpty
+              hintText: roomServerDefaultSignal.value.isEmpty
                   ? 'wss://example.com/ws'
-                  : roomServerUrl,
+                  : roomServerDefaultSignal.value,
               border: const OutlineInputBorder(),
               isDense: true,
             ),

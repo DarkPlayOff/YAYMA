@@ -16,11 +16,8 @@ import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/core/theme/app_theme.dart';
 import 'package:yayma/src/features/playback/theme/cover_palette.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
-import 'package:yayma/src/rust/api/audio_fx.dart' as rust;
-import 'package:yayma/src/rust/api/models.dart';
-import 'package:yayma/src/rust/api/playback.dart' as rust;
-import 'package:yayma/src/rust/api/simple.dart' as rust;
 import 'package:yayma/src/rust/lib.dart';
+import 'package:yayma/src/rust_models.dart';
 
 // Actions live in their own library; re-exported so existing importers of
 // this file keep seeing `PlaybackController` without an extra import.
@@ -54,7 +51,7 @@ final FlutterSignal<bool> fckEnabledSignal = signal(true);
 /// FckCensor lite mode: only audio replacements apply, no metadata patches.
 final FlutterSignal<bool> fckLiteModeSignal = signal(false);
 
-StreamSubscription<rust.AppEvent>? _eventSub;
+StreamSubscription<AppEvent>? _eventSub;
 
 /// Deduplicates concurrent [initPlayback] calls (login + auto-login racing).
 Future<void>? _initPlaybackFuture;
@@ -128,7 +125,7 @@ Future<void> _initPlaybackUnsafe() async {
   // for a frame nobody draws.
   if (Platform.isAndroid) {
     vibeVisibleSignal.value = false;
-    unawaited(rust.setVibeAnimationEnabled(ctx: ctx, enabled: false));
+    unawaited(ctx.setVibeAnimationEnabled(enabled: false));
   }
 
   final previousSub = _eventSub;
@@ -136,9 +133,9 @@ Future<void> _initPlaybackUnsafe() async {
   unawaited(previousSub?.cancel());
 
   // Initialize app event stream
-  final subscription = rust.appEventStream(ctx: ctx).listen((event) {
+  final subscription = ctx.appEventStream().listen((event) {
     switch (event) {
-      case rust.AppEvent_PlaybackStateChanged(field0: final state):
+      case AppEvent_PlaybackStateChanged(:final state):
         playerStateSignal.value = state;
         final trackId = state.currentTrack?.id;
         if (trackId != _progressTrackId) {
@@ -154,40 +151,38 @@ Future<void> _initPlaybackUnsafe() async {
                   durationMs: track.durationMs,
                 );
         }
-      case rust.AppEvent_PlaybackProgress(field0: final progress):
+      case AppEvent_PlaybackProgress(:final progress):
         playerProgressSignal.value = progress;
-      case rust.AppEvent_VibeTick(field0: final tick):
+      case AppEvent_VibeTick(:final uniforms):
         if (vibeVisibleSignal.value) {
-          vibeTickSignal.value = tick;
+          vibeTickSignal.value = uniforms;
         }
-      case rust.AppEvent_AccountUpdated(field0: final account):
+      case AppEvent_AccountUpdated(:final account):
         accountSignal.value = account;
-      case rust.AppEvent_Notification(field1: final message):
+      case AppEvent_Notification(:final message):
         showAppWarning(message);
-      case rust.AppEvent_Error(field0: final message):
-        if (isSessionExpired(message)) {
-          // Rust sends the raw auth wording; confirm before logging out so a
+      case AppEvent_Error(:final error):
+        if (isSessionExpired(error)) {
+          // Rust sends a typed auth error; confirm before logging out so a
           // transient 401 keeps the session.
-          unawaited(confirmedLogout(ctx, message));
+          unawaited(confirmedLogout(ctx, error));
+        } else if (error is AppError_Unknown) {
+          // Actionable worker reason ("Buffering timed out after 15s",
+          // "Failed to play track: …"): keep it visible.
+          showAppError('Ошибка воспроизведения: ${error.field0}');
         } else {
-          // Rust sends the actionable reason here ("Buffering timed out after
-          // 15s", "Failed to play track: …"), so keep it instead of replacing
-          // it with a generic line.
-          showAppError('Ошибка воспроизведения: $message');
+          showAppError('Ошибка воспроизведения: ${humanizeError(error)}');
         }
-      case rust.AppEvent_TrackDownloadStarted(field0: final trackId):
+      case AppEvent_TrackDownloadStarted(:final trackId):
         downloadingTracksSignal.value = {
           ...downloadingTracksSignal.value,
           trackId,
         };
-      case rust.AppEvent_TrackDownloadFinished(field0: final trackId):
+      case AppEvent_TrackDownloadFinished(:final trackId):
         downloadingTracksSignal.value = {...downloadingTracksSignal.value}
           ..remove(trackId);
         unawaited(refreshDownloadedTracks());
-      case rust.AppEvent_TrackDownloadFailed(
-        field0: final trackId,
-        field1: final error,
-      ):
+      case AppEvent_TrackDownloadFailed(:final trackId, :final error):
         downloadingTracksSignal.value = {...downloadingTracksSignal.value}
           ..remove(trackId);
         showAppError('Ошибка загрузки трека: $error');
@@ -195,7 +190,7 @@ Future<void> _initPlaybackUnsafe() async {
   });
   _eventSub = subscription;
 
-  final quality = await rust.getAudioQuality(ctx: ctx);
+  final quality = ctx.audioQuality;
 
   // A logout (or a login as another account) may have landed while awaiting.
   // Installing effects and theme now would bind them to the dead context.
@@ -373,6 +368,18 @@ final FlutterComputed<bool> isWaveActiveSignal = computed(
   options: const ComputedOptions(name: 'isWaveActiveSignal'),
 );
 
+/// Whether the wave differs from the default seed and can be reset.
+final FlutterComputed<bool> waveCanResetSignal = computed(
+  () => playerStateSignal.value?.canResetWave ?? false,
+  options: const ComputedOptions(name: 'waveCanResetSignal'),
+);
+
+/// Active non-catalog station chip resolved by Rust (seed parsing, labels).
+final FlutterComputed<StationItemDto?> waveActiveExtraStationSignal = computed(
+  () => playerStateSignal.value?.activeExtraStation,
+  options: const ComputedOptions(name: 'waveActiveExtraStationSignal'),
+);
+
 // Track metadata (static data only)
 typedef _TrackMetadata = ({
   String? id,
@@ -380,7 +387,7 @@ typedef _TrackMetadata = ({
   String? version,
   List<TrackArtistDto> artists,
   String? album,
-  String? albumId,
+  int? albumId,
   String? coverUrl,
   int durationMs,
   String? codec,
@@ -397,7 +404,7 @@ final FlutterComputed<
     String? version,
     List<TrackArtistDto> artists,
     String? album,
-    String? albumId,
+    int? albumId,
     String? coverUrl,
     int durationMs,
     String? codec,
@@ -459,24 +466,25 @@ trackProgressSignal = computed(() {
 }, options: const ComputedOptions(name: 'trackProgressSignal'));
 
 // Signal for audio output devices
-final FlutterSignal<List<String>> audioDevicesSignal = signal<List<String>>([]);
+final FlutterSignal<List<AudioDeviceDto>> audioDevicesSignal =
+    signal<List<AudioDeviceDto>>([]);
 final FlutterSignal<String?> selectedAudioDeviceSignal = signal<String?>(null);
 
 Future<void> refreshAudioDevices() async {
   final ctx = appContextSignal.value;
   if (ctx == null) return;
-  audioDevicesSignal.value = await rust.getAudioDevices(ctx: ctx);
+  audioDevicesSignal.value = await ctx.getAudioDevices();
 }
 
-Future<void> setAudioDevice(String deviceName) async {
+Future<void> setAudioDevice(String? deviceId) async {
   // Mirrors the Rust side, which commits its selection only after the
   // engine switch succeeds: write the signal after the call, not before,
   // so the menu never claims a device the engine did not accept.
   final ok = await runRustAction(
-    (ctx) => rust.setAudioDevice(ctx: ctx, deviceName: deviceName),
+    (ctx) => ctx.setAudioDevice(deviceId: deviceId),
   );
   if (ok) {
-    selectedAudioDeviceSignal.value = deviceName.isEmpty ? null : deviceName;
+    selectedAudioDeviceSignal.value = deviceId;
   }
 }
 
@@ -491,7 +499,7 @@ final FutureSignal<Uri?> localCoverUriSignal = computedAsync(() async {
   final ctx = appContextSignal.value;
   if (url == null || ctx == null) return null;
 
-  final path = await rust.getCachedImagePath(ctx: ctx, url: url);
+  final path = await ctx.getCachedImagePath(url: url);
   if (path != null) return Uri.file(path);
   return Uri.parse(url); // Fallback to remote if not yet cached
 }, options: const AsyncSignalOptions(name: 'localCoverUriSignal'));
@@ -541,7 +549,7 @@ final FutureSignal<QueueNeighborhoodDto> queueNeighborhoodSignal =
         return const QueueNeighborhoodDto(tracks: []);
       }
 
-      return await rust.queueNeighborhood(ctx: ctx);
+      return await ctx.queueNeighborhood();
     }, options: const AsyncSignalOptions(name: 'queueNeighborhoodSignal'));
 
 /// Tracks around the playhead, for optimistic like inserts.
@@ -568,11 +576,7 @@ final FutureSignal<List<SimpleTrackDto>> queueWindowSignal = computedAsync(
     final _ = queueRevisionSignal();
     if (ctx == null || start >= count) return const [];
 
-    return await rust.queueWindow(
-      ctx: ctx,
-      offset: start,
-      len: queueWindowLength,
-    );
+    return await ctx.queueWindow(offset: start, len: queueWindowLength);
   },
   options: const AsyncSignalOptions(name: 'queueWindowSignal'),
 );
@@ -598,7 +602,7 @@ queuePlayedWindowSignal = computedAsync(() async {
       : 0;
   return (
     start: start,
-    tracks: await rust.queueWindow(ctx: ctx, offset: start, len: index - start),
+    tracks: await ctx.queueWindow(offset: start, len: index - start),
   );
 }, options: const AsyncSignalOptions(name: 'queuePlayedWindowSignal'));
 
@@ -642,10 +646,7 @@ final EffectCleanup _vibePaletteEffect = effect(() {
   final ctx = appContextSignal.value;
   if (scheme != null && ctx != null) {
     unawaited(
-      rust.setVibePalette(
-        ctx: ctx,
-        colors: Float32List.fromList(vibePalette(scheme)),
-      ),
+      ctx.setVibePalette(colors: Float32List.fromList(vibePalette(scheme))),
     );
   }
 });
@@ -703,20 +704,20 @@ final FlutterSignal<List<AudioEffectDto>> audioEffectsSignal =
     signal<List<AudioEffectDto>>([]);
 
 Future<void> refreshEqualizer() async {
-  final ctx = appContextSignal.value;
-  if (ctx == null) return;
-  equalizerSignal.value = await rust.getEqualizer(ctx: ctx);
+  final eq = await runRustFetch<EqualizerDto>((ctx) => ctx.getEqualizer());
+  if (eq != null) equalizerSignal.value = eq;
 }
 
 Future<void> refreshAudioEffects() async {
-  final ctx = appContextSignal.value;
-  if (ctx == null) return;
-  audioEffectsSignal.value = await rust.getAudioEffects(ctx: ctx);
+  final effects = await runRustFetch<List<AudioEffectDto>>(
+    (ctx) => ctx.getAudioEffects(),
+  );
+  if (effects != null) audioEffectsSignal.value = effects;
 }
 
 // A stale "paused by me" must not survive into the next room.
 final EffectCleanup _roomLocalPauseResetEffect = effect(() {
-  if (roomSessionSignal.value?.role != 'listener') {
+  if (roomSessionSignal.value?.role != RoomRole.listener) {
     localRoomPause = false;
   }
 });

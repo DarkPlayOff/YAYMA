@@ -15,14 +15,15 @@
 //! threads are never started.
 
 use super::AppContext;
+use crate::model::HotkeyAction;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 #[cfg(not(target_os = "android"))]
 use {
-    crate::api::library,
     crate::audio::commands::AudioMessage,
+    crate::library,
     std::str::FromStr,
     std::sync::OnceLock,
     std::sync::mpsc,
@@ -38,50 +39,12 @@ const SETTINGS_KEY: &str = "hotkeys";
 /// delivery on Windows (the thread must pump the win32 message queue).
 const MANAGER_POLL: Duration = Duration::from_millis(50);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HotkeyAction {
-    PlayPause,
-    PreviousTrack,
-    NextTrack,
-    SeekBackward,
-    SeekForward,
-    LikeTrack,
-    DislikeTrack,
-}
-
-impl HotkeyAction {
-    pub fn from_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "playPause" => Self::PlayPause,
-            "previousTrack" => Self::PreviousTrack,
-            "nextTrack" => Self::NextTrack,
-            "seekBackward" => Self::SeekBackward,
-            "seekForward" => Self::SeekForward,
-            "likeTrack" => Self::LikeTrack,
-            "dislikeTrack" => Self::DislikeTrack,
-            _ => return None,
-        })
-    }
-
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::PlayPause => "playPause",
-            Self::PreviousTrack => "previousTrack",
-            Self::NextTrack => "nextTrack",
-            Self::SeekBackward => "seekBackward",
-            Self::SeekForward => "seekForward",
-            Self::LikeTrack => "likeTrack",
-            Self::DislikeTrack => "dislikeTrack",
-        }
-    }
-}
-
 /// One hotkey binding. `key` holds a `keyboard_types::Code` variant name
 /// ("Space", "ArrowLeft", "KeyL", ...), the same names the W3C code table and
 /// Flutter's USB HID usages map onto.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct HotkeyBinding {
-    pub action: String,
+    pub action: HotkeyAction,
     pub enabled: bool,
     pub key: String,
     pub ctrl: bool,
@@ -97,8 +60,8 @@ pub struct HotkeySettings {
 }
 
 fn default_settings() -> HotkeySettings {
-    let binding = |action: &str, key: &str, shift: bool| HotkeyBinding {
-        action: action.to_string(),
+    let binding = |action: HotkeyAction, key: &str, shift: bool| HotkeyBinding {
+        action,
         enabled: true,
         key: key.to_string(),
         ctrl: true,
@@ -110,13 +73,13 @@ fn default_settings() -> HotkeySettings {
         // Off until the user turns hotkeys on, matching the old behavior.
         enabled: false,
         bindings: vec![
-            binding("playPause", "Space", false),
-            binding("previousTrack", "ArrowLeft", false),
-            binding("nextTrack", "ArrowRight", false),
-            binding("seekBackward", "ArrowLeft", true),
-            binding("seekForward", "ArrowRight", true),
-            binding("likeTrack", "KeyL", false),
-            binding("dislikeTrack", "KeyD", false),
+            binding(HotkeyAction::PlayPause, "Space", false),
+            binding(HotkeyAction::PreviousTrack, "ArrowLeft", false),
+            binding(HotkeyAction::NextTrack, "ArrowRight", false),
+            binding(HotkeyAction::SeekBackward, "ArrowLeft", true),
+            binding(HotkeyAction::SeekForward, "ArrowRight", true),
+            binding(HotkeyAction::LikeTrack, "KeyL", false),
+            binding(HotkeyAction::DislikeTrack, "KeyD", false),
         ],
     }
 }
@@ -131,14 +94,7 @@ fn merge_with_defaults(mut persisted: HotkeySettings) -> HotkeySettings {
             persisted.bindings.push(def.clone());
         }
     }
-    let order: Vec<&str> = defaults
-        .bindings
-        .iter()
-        .map(|b| b.action.as_str())
-        .collect();
-    persisted
-        .bindings
-        .retain(|b| HotkeyAction::from_name(&b.action).is_some());
+    let order: Vec<HotkeyAction> = defaults.bindings.iter().map(|b| b.action).collect();
     persisted.bindings.sort_by_key(|b| {
         order
             .iter()
@@ -337,11 +293,7 @@ fn apply_current() {
         .bindings
         .iter()
         .filter(|b| b.enabled)
-        .filter_map(|b| {
-            let action = HotkeyAction::from_name(&b.action)?;
-            let hotkey = to_hotkey(b)?;
-            Some((hotkey.id(), action))
-        })
+        .filter_map(|b| Some((to_hotkey(b)?.id(), b.action)))
         .collect();
     *REGISTERED.write() = registered;
 
@@ -492,13 +444,13 @@ fn dispatch_action(action: HotkeyAction) {
                 let Some(track_id) = ctx.audio.signals.current_track_id.get() else {
                     return;
                 };
-                library::toggle_like(&ctx, track_id).await;
+                let _ = library::toggle_like(&ctx, track_id).await;
             }
             HotkeyAction::DislikeTrack => {
                 let Some(track_id) = ctx.audio.signals.current_track_id.get() else {
                     return;
                 };
-                library::toggle_dislike(&ctx, track_id).await;
+                let _ = library::toggle_dislike(&ctx, track_id).await;
             }
         }
     });

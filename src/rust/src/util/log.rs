@@ -36,10 +36,9 @@ fn make_filter() -> tracing_subscriber::filter::EnvFilter {
     {
         return filter;
     }
-    tracing_subscriber::filter::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| {
-            tracing_subscriber::filter::EnvFilter::new(default_directives(debug_log_flag()))
-        })
+    tracing_subscriber::filter::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::filter::EnvFilter::new(default_directives(debug_log_flag()))
+    })
 }
 
 /// Logs panics (message, location, thread) before the default hook so a crash
@@ -343,8 +342,14 @@ mod tests {
     #[test]
     fn debug_logging_is_off_by_default_and_on_behind_the_flag() {
         let off = default_directives(false);
-        assert!(off.ends_with("=info"), "default must not enable debug: {off}");
-        assert!(!off.contains("debug"), "default must not enable debug: {off}");
+        assert!(
+            off.ends_with("=info"),
+            "default must not enable debug: {off}"
+        );
+        assert!(
+            !off.contains("debug"),
+            "default must not enable debug: {off}"
+        );
         let on = default_directives(true);
         assert!(on.ends_with("=debug"), "flag must enable debug: {on}");
         // Dependencies stay at warn in both modes.

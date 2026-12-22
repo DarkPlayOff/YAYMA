@@ -1,5 +1,5 @@
 import 'package:yayma/src/features/core/services/app_logger.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 /// Whether [error] means the session is no longer valid.
 ///
@@ -7,8 +7,8 @@ import 'package:yayma/src/rust/api/models.dart';
 /// instead of scanning messages: a stale stream URL returning 401 used to
 /// parse as "unauthorized" and log the user out mid-track.
 bool isSessionExpired(Object error) {
-  if (error is AppError_Unauthorized || error is AppError_InvalidToken) {
-    return true;
+  if (error is AppError) {
+    return error is AppError_Unauthorized || error is AppError_InvalidToken;
   }
   // Fallback for errors that lose their type crossing the bridge (panics,
   // boxed errors): only the exact auth wording counts, not a bare "401".
@@ -27,8 +27,28 @@ String humanizeError(Object error) {
   appLog(AppLogLevel.warn, 'handled error: $error');
 
   if (isSessionExpired(error)) return 'Сессия истекла. Войдите снова.';
+  if (error is AppError) {
+    return switch (error) {
+      AppError_Unauthorized() ||
+      AppError_InvalidToken() => 'Сессия истекла. Войдите снова.',
+      AppError_NetworkError() =>
+        'Нет подключения к сети. Проверьте интернет-соединение.',
+      AppError_RateLimited() => 'Слишком много запросов. Попробуйте позже.',
+      AppError_NotFound() => 'Не найдено. Возможно, оно было удалено.',
+      AppError_InvalidInput(:final field0) => field0,
+      AppError_DbError() =>
+        'Ошибка локальной базы данных. Попробуйте очистить кэш в настройках.',
+      AppError_IoError() =>
+        'Не удалось обратиться к файлу. Проверьте папку загрузок.',
+      AppError_ApiError() => 'Сервис вернул ошибку. Попробуйте позже.',
+      AppError_Unknown(:final field0) => _humanizeMessage(field0),
+    };
+  }
+  return _humanizeMessage(error.toString().toLowerCase());
+}
 
-  final message = error.toString().toLowerCase();
+String _humanizeMessage(String raw) {
+  final message = raw.toLowerCase();
   if (message.contains('network error') ||
       message.contains('connection') ||
       message.contains('timed out') ||

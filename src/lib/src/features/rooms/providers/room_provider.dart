@@ -4,34 +4,18 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/app_error.dart';
-import 'package:yayma/src/rust/api/models.dart';
 import 'package:yayma/src/rust/api/rooms.dart';
+import 'package:yayma/src/rust_models.dart';
 
-/// Fallback address for builds that do not pass `--dart-define`. A release is
-/// built with the same value, so rooms work out of the box; the settings
-/// override below takes precedence when set.
-const _defaultRoomServer =
-    'wss://778jozuzng43-production-6u18g5y5.europe-west1.suga.run/ws';
-
-/// Room server address, fixed at build time:
+/// Runtime override from Settings. Empty means "use the Rust-side default",
+/// which is baked into the app and can be overridden at build time with
 /// `--dart-define=YAYMA_ROOM_SERVER=wss://.../ws`.
-const roomServerUrl = String.fromEnvironment(
-  'YAYMA_ROOM_SERVER',
-  defaultValue: _defaultRoomServer,
-);
-
-/// Runtime override from Settings. Empty means "use [roomServerUrl]", which is
-/// what a release build bakes in.
 final FlutterSignal<String> roomServerSignal = signal('');
 
-/// The address actually used to join: the override when set, else the build
-/// default.
-String get activeRoomServer {
-  final override = roomServerSignal.value.trim();
-  return override.isNotEmpty ? override : roomServerUrl;
-}
+/// Effective default server address reported by Rust at startup.
+final FlutterSignal<String> roomServerDefaultSignal = signal('');
 
-typedef RoomSession = ({String code, String role});
+typedef RoomSession = ({String code, RoomRole role});
 
 final FlutterSignal<RoomSession?> roomSessionSignal = signal<RoomSession?>(
   null,
@@ -64,7 +48,7 @@ final FlutterComputed<bool> roomActiveSignal = computed(
   () => roomSessionSignal.value != null,
 );
 final FlutterComputed<bool> roomCanControlSignal = computed(
-  () => roomSessionSignal.value?.role != 'listener',
+  () => roomSessionSignal.value?.role != RoomRole.listener,
 );
 
 StreamSubscription<RoomEvent>? _roomsSub;
@@ -90,10 +74,10 @@ Future<void> disposeRooms() async {
 void _onRoomEvent(RoomEvent event) {
   switch (event) {
     case RoomEvent_Joined(
-      field0: final code,
-      field1: final role,
-      field2: final members,
-      field3: final state,
+      :final code,
+      :final role,
+      :final members,
+      :final state,
     ):
       // A join replaces the previous room entirely: `start_session` on the Rust
       // side stops it without emitting `Closed`, so anything left from the old
@@ -103,9 +87,9 @@ void _onRoomEvent(RoomEvent event) {
       roomSessionSignal.value = (code: code, role: role);
       roomMembersSignal.value = members;
       roomStateSignal.value = state;
-    case RoomEvent_State(field0: final state):
+    case RoomEvent_State(:final state):
       roomStateSignal.value = state;
-    case RoomEvent_Members(field1: final members):
+    case RoomEvent_Members(:final members):
       // Drop pings of members that left.
       final ids = {for (final member in members) member.id};
       roomPingSignal.value = {
@@ -113,29 +97,29 @@ void _onRoomEvent(RoomEvent event) {
           if (ids.contains(entry.key)) entry.key: entry.value,
       };
       roomMembersSignal.value = members;
-    case RoomEvent_Latency(field0: final entries):
+    case RoomEvent_Latency(:final entries):
       roomPingSignal.value = {
         ...roomPingSignal.value,
         for (final entry in entries) entry.id: entry.pingMs,
       };
-    case RoomEvent_Drift(field0: final drift):
-      roomDriftSignal.value = drift;
-    case RoomEvent_FollowPaused(field0: final paused):
+    case RoomEvent_Drift(:final driftMs):
+      roomDriftSignal.value = driftMs;
+    case RoomEvent_FollowPaused(:final paused):
       roomFollowPausedSignal.value = paused;
-    case RoomEvent_Queue(field0: final queue):
+    case RoomEvent_Queue(:final queue):
       roomQueueSignal.value = queue;
-    case RoomEvent_QueueRequest(field0: final request):
+    case RoomEvent_QueueRequest(:final request):
       // Replayed after a host reconnect, so the same id can arrive twice.
       roomQueueRequestsSignal.value = [
         for (final pending in roomQueueRequestsSignal.value)
           if (pending.id != request.id) pending,
         request,
       ];
-    case RoomEvent_QueueResolved(field0: final accepted):
+    case RoomEvent_QueueResolved(:final accepted):
       // Nothing else shows the verdict: a listener whose edit was refused (or
       // could not be applied) would just see the queue stay as it was.
       if (!accepted) showAppWarning('Изменение очереди не применилось');
-    case RoomEvent_Closed(field0: final reason):
+    case RoomEvent_Closed(:final reason):
       _resetRoom();
       if (reason.isNotEmpty) showAppWarning(reason);
   }
@@ -171,28 +155,42 @@ Future<void> setRoomOpenEdit(bool open) async {
 Future<void> addTrackIdToRoomQueue(String trackId) async {
   final ctx = appContextSignal.value;
   if (ctx == null) return;
-  if (!await roomQueueAddTrack(ctx: ctx, trackId: trackId)) {
+  try {
+    await ctx.roomQueueAddTrack(trackId: trackId);
+  } on Object {
     showAppWarning('Не удалось отправить запрос в комнату');
   }
 }
 
 Future<void> removeTrackFromRoomQueue(String trackId) async {
-  final ok = await roomQueueRemove(trackId: trackId);
-  if (!ok) showAppWarning('Не удалось отправить запрос в комнату');
+  final ctx = appContextSignal.value;
+  if (ctx == null) return;
+  try {
+    await ctx.roomQueueRemove(trackId: trackId);
+  } on Object {
+    showAppWarning('Не удалось отправить запрос в комнату');
+  }
 }
 
 Future<void> moveTrackInRoomQueue(String trackId, int to) async {
-  final ok = await roomQueueMove(trackId: trackId, to: to);
-  if (!ok) showAppWarning('Не удалось отправить запрос в комнату');
+  final ctx = appContextSignal.value;
+  if (ctx == null) return;
+  try {
+    await ctx.roomQueueMove(trackId: trackId, to: to);
+  } on Object {
+    showAppWarning('Не удалось отправить запрос в комнату');
+  }
 }
 
 Future<void> resolveRoomQueueRequest(BigInt id, bool accept) async {
+  final ctx = appContextSignal.value;
+  if (ctx == null) return;
   // Drop it locally first so the card disappears on tap.
   roomQueueRequestsSignal.value = [
     for (final request in roomQueueRequestsSignal.value)
       if (request.id != id) request,
   ];
-  await roomResolveQueue(id: id, accept: accept);
+  await ctx.roomResolveQueue(id: id, accept: accept);
 }
 
 /// Joins (empty [code] creates) a room and returns the share code.
@@ -200,18 +198,11 @@ Future<void> resolveRoomQueueRequest(BigInt id, bool accept) async {
 Future<String?> joinRoom({String code = ''}) async {
   final ctx = appContextSignal.value;
   if (ctx == null) return null;
-  final server = activeRoomServer;
-  if (server.isEmpty) {
-    showAppError('Сервер комнат не настроен в этой сборке');
-    return null;
-  }
   final account = accountSignal.value;
   final name =
       account?.displayName ?? account?.fullName ?? account?.login ?? 'Гость';
   try {
-    return await roomJoin(
-      ctx: ctx,
-      serverUrl: server,
+    return await ctx.roomJoin(
       code: code.trim(),
       name: name,
       avatarUrl: account?.avatarUrl,

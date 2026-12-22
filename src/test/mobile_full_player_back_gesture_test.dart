@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/shell/views/layout/mobile_full_player.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 const _track = SimpleTrackDto(
   id: 'a',
@@ -32,6 +32,7 @@ Future<void> _open(WidgetTester tester) async {
     queueRevision: 0,
     currentTrack: _track,
     currentWaveSeeds: [],
+    canResetWave: false,
   );
   queueNeighborhoodSignal.setValue(
     const QueueNeighborhoodDto(tracks: [_track]),

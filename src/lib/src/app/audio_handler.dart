@@ -3,7 +3,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/services/debouncer.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
-import 'package:yayma/src/rust/api/models.dart' as rust;
+import 'package:yayma/src/rust_models.dart' as rust;
 
 class YaymaAudioHandler extends BaseAudioHandler {
   YaymaAudioHandler() {

@@ -5,7 +5,6 @@ import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/app_error.dart';
 import 'package:yayma/src/features/core/services/app_logger.dart';
-import 'package:yayma/src/rust/api/auth.dart' as rust;
 import 'package:yayma/src/rust/app/context.dart';
 
 /// Executes a Rust action safely, catches errors and shows a notification.
@@ -52,7 +51,7 @@ Future<void> confirmedLogout(AppContext ctx, Object error) async {
   // the session that replaced it.
   if (!identical(appContextSignal.value, ctx)) return;
   try {
-    if (await rust.verifyAuth(ctx: ctx)) return;
+    if (await ctx.verifyAuth()) return;
   } on Object {
     // Probe failed to run: fall through and log out, as before.
   }
@@ -60,7 +59,11 @@ Future<void> confirmedLogout(AppContext ctx, Object error) async {
   unawaited(app_init.AppInit.logout());
 }
 
-Future<void> _handleRustError(Object e, AppContext ctx, bool notifyErrors) async {
+Future<void> _handleRustError(
+  Object e,
+  AppContext ctx,
+  bool notifyErrors,
+) async {
   // Every Rust failure lands in the file log, even when it is not surfaced
   // to the user.
   appLog(AppLogLevel.error, 'rust action failed: $e');

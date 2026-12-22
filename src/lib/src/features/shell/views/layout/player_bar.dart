@@ -19,7 +19,7 @@ import 'package:yayma/src/features/playback/views/quality_selector.dart';
 import 'package:yayma/src/features/playback/views/queue_panel.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/features/shell/views/layout/mobile_mini_player.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 class PlayerBar extends StatelessWidget {
   const PlayerBar({super.key});
@@ -140,7 +140,7 @@ class _TrackInfoState extends State<_TrackInfo> {
               duration: const Duration(milliseconds: 150),
               curve: Curves.easeOut,
               onTap: hasAlbum
-                  ? () => navigateTo(AppSection.album, meta.albumId)
+                  ? () => navigateTo(AppSection.album, meta.albumId?.toString())
                   : null,
               onHoverChanged: (h) => _isCoverHovered.value = h,
               child: AnimatedScale(
@@ -209,7 +209,10 @@ class _TrackInfoState extends State<_TrackInfo> {
                               return GestureDetector(
                                 onTap: () {
                                   if (meta.albumId != null) {
-                                    navigateTo(AppSection.album, meta.albumId);
+                                    navigateTo(
+                                      AppSection.album,
+                                      meta.albumId?.toString(),
+                                    );
                                   }
                                 },
                                 child: Text.rich(
@@ -374,9 +377,7 @@ class _PlayerControls extends StatelessWidget {
                         isLiked: isLiked,
                         size: 20,
                         onTap: trackId != null
-                            ? () => toggleLikeAction(
-                                trackId: trackId,
-                              )
+                            ? () => toggleLikeAction(trackId: trackId)
                             : null,
                       ),
                       IconButton(

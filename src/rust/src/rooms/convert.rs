@@ -83,9 +83,14 @@ impl From<&proto::QueueState> for RoomQueueDto {
 impl From<&proto::QueueOp> for RoomQueueOpDto {
     fn from(op: &proto::QueueOp) -> Self {
         match op {
-            proto::QueueOp::Add { item } => RoomQueueOpDto::Add(item.into()),
-            proto::QueueOp::Remove { track_id } => RoomQueueOpDto::Remove(track_id.clone()),
-            proto::QueueOp::Move { track_id, to } => RoomQueueOpDto::Move(track_id.clone(), *to),
+            proto::QueueOp::Add { item } => RoomQueueOpDto::Add { item: item.into() },
+            proto::QueueOp::Remove { track_id } => RoomQueueOpDto::Remove {
+                track_id: track_id.clone(),
+            },
+            proto::QueueOp::Move { track_id, to } => RoomQueueOpDto::Move {
+                track_id: track_id.clone(),
+                to: *to,
+            },
         }
     }
 }

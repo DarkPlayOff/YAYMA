@@ -527,7 +527,7 @@ pub struct WaveExtensionHandles {
     pub playback_context: Arc<Mutex<crate::audio::queue::PlaybackContext>>,
     /// Mirror of the context projection for the bridge (kept in sync with
     /// `playback_context` here because this task replaces it off-actor).
-    pub playback_context_dto: Signal<Option<crate::api::models::PlaybackContextDto>>,
+    pub playback_context_dto: Signal<Option<crate::model::playback::PlaybackContextDto>>,
     pub generation: u64,
     pub generation_ref: Arc<std::sync::atomic::AtomicU64>,
 }

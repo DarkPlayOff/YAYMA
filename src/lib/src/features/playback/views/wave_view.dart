@@ -8,7 +8,7 @@ import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/playback/providers/wave_provider.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 /// Opens the "Моя волна" settings sheet (stations, moods, seeds).
 Future<void> showWaveSettingsSheet(BuildContext context) {
@@ -92,10 +92,8 @@ class WaveSettingsPanel extends StatelessWidget {
                     _buildSectionTitle(context, 'По языку'),
                     _buildChips(context, _languages, currentSeeds),
                     const SizedBox(height: 24),
-                    if (currentSeeds.isNotEmpty &&
-                        !currentSeeds.contains('user:onyourwave') &&
-                        !_isMainSeed(currentSeeds.first))
-                      _buildActiveExtraStation(context, currentSeeds.first),
+                    if (waveActiveExtraStationSignal() case final extraStation?)
+                      _buildActiveExtraStation(context, extraStation),
                   ],
                 ),
               ),
@@ -109,8 +107,7 @@ class WaveSettingsPanel extends StatelessWidget {
 
   Widget _buildHeader(BuildContext context, List<String> currentSeeds) {
     final iconColor = Theme.of(context).colorScheme.onSurfaceVariant;
-    final canReset =
-        currentSeeds.isNotEmpty && !currentSeeds.contains('user:onyourwave');
+    final canReset = waveCanResetSignal();
 
     return Row(
       children: [
@@ -205,28 +202,10 @@ class WaveSettingsPanel extends StatelessWidget {
     );
   }
 
-  bool _isMainSeed(String seed) {
-    const mainSeeds = {
-      'activity:wake-up',
-      'activity:road-trip',
-      'activity:work-background',
-      'activity:workout',
-      'activity:fall-asleep',
-      'personal:collection',
-      'personal:never-heard',
-      'personal:hits',
-      'mood:energetic',
-      'mood:happy',
-      'mood:calm',
-      'mood:sad',
-      'local-language:russian',
-      'local-language:english',
-      'local-language:instrumental',
-    };
-    return mainSeeds.contains(seed);
-  }
-
-  Widget _buildActiveExtraStation(BuildContext context, String seed) {
+  Widget _buildActiveExtraStation(
+    BuildContext context,
+    StationItemDto station,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -234,24 +213,11 @@ class WaveSettingsPanel extends StatelessWidget {
         SignalBuilder(
           builder: (context) {
             final catsFuture = waveStationsSignal.value;
-            var label = seed.startsWith('playlist:')
-                ? 'Волна по плейлисту'
-                : seed;
-
-            if (seed.startsWith('track:')) {
-              // Display hint is everything after the second ':'.
-              // indexOf-based so titles containing ':' don't break parsing.
-              final first = seed.indexOf(':');
-              final second = first >= 0 ? seed.indexOf(':', first + 1) : -1;
-              if (second >= 0 && second + 1 < seed.length) {
-                label = seed.substring(second + 1);
-              }
-            }
-
+            var label = station.label;
             if (catsFuture.hasValue) {
               for (final cat in catsFuture.value!) {
                 for (final item in cat.items) {
-                  if (item.seed == seed) {
+                  if (item.seed == station.seed) {
                     label = item.label;
                     break;
                   }
@@ -261,7 +227,7 @@ class WaveSettingsPanel extends StatelessWidget {
             return Padding(
               padding: const EdgeInsets.only(bottom: 16),
               child: _RoundedChip(
-                item: _VibeItem(label, seed),
+                item: _VibeItem(label, station.seed),
                 onSelected: onSelected,
                 isSelected: true,
               ),

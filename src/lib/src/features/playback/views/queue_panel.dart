@@ -13,8 +13,7 @@ import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
-import 'package:yayma/src/rust/api/models.dart';
-import 'package:yayma/src/rust/api/rooms.dart';
+import 'package:yayma/src/rust_models.dart';
 
 /// Opens the "Очередь воспроизведения" panel. Follows the app-wide overlay
 /// split (see AudioSettingsDialog): a drag-sheet on Android, a dialog on
@@ -562,12 +561,12 @@ List<SimpleTrackDto> _roomTracks(RoomQueueDto? queue) {
 String? describePlaybackContext(PlaybackContextDto? context) {
   if (context == null) return null;
   final source = switch (context.kind) {
-    'playlist' => 'плейлиста',
-    'album' => 'альбома',
-    'artist' => 'исполнителя',
-    'track' => 'поиска',
-    'wave' => 'Моей волны',
-    _ => 'очереди',
+    PlaybackContextKind.playlist => 'плейлиста',
+    PlaybackContextKind.album => 'альбома',
+    PlaybackContextKind.artist => 'исполнителя',
+    PlaybackContextKind.track => 'поиска',
+    PlaybackContextKind.wave => 'Моей волны',
+    PlaybackContextKind.standalone || PlaybackContextKind.room => 'очереди',
   };
   final title = context.title;
   return (title == null || title.isEmpty)

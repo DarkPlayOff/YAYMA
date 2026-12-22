@@ -21,9 +21,7 @@ import 'package:yayma/src/features/playback/views/audio_quality_sheet.dart';
 import 'package:yayma/src/features/playback/views/lyrics_view.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/features/rooms/views/room_sheet.dart';
-import 'package:yayma/src/rust/api/content.dart' as rust;
-import 'package:yayma/src/rust/api/library.dart' as rust_library;
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 /// Bumped when playlist membership is refreshed, so an open "add to
 /// playlist" sub-sheet redraws with fresh checkmarks. A single instance is
@@ -37,7 +35,7 @@ class TrackContextActions {
   final String title;
   final String? version;
   final List<TrackArtistDto> artists;
-  final String? albumId;
+  final int? albumId;
   final String? coverUrl;
   final Uri? localCoverUri;
 
@@ -87,12 +85,10 @@ class TrackContextActions {
     }
 
     final initialLiked = await runRustFetch(
-      (ctx) => rust_library.trackIsLiked(ctx: ctx, trackId: trackId),
+      (ctx) => ctx.isTrackLiked(trackId: trackId),
     );
     final initialDisliked =
-        await runRustFetch(
-          (ctx) => rust_library.trackIsDisliked(ctx: ctx, trackId: trackId),
-        ) ??
+        await runRustFetch((ctx) => ctx.isTrackDisliked(trackId: trackId)) ??
         false;
     if (!context.mounted) return;
     final likedOverride = signal<bool?>(initialLiked);
@@ -116,8 +112,8 @@ class TrackContextActions {
             handle(context, value).then((_) async {
               final state = await runRustFetch(
                 (ctx) => value == 'like'
-                    ? rust_library.trackIsLiked(ctx: ctx, trackId: trackId)
-                    : rust_library.trackIsDisliked(ctx: ctx, trackId: trackId),
+                    ? ctx.isTrackLiked(trackId: trackId)
+                    : ctx.isTrackDisliked(trackId: trackId),
               );
               if (state != null) override.value = state;
             }),
@@ -271,7 +267,7 @@ class TrackContextActions {
         unawaited(refreshDislikedTracks());
       case 'go_to_album':
         if (albumId != null) {
-          navigateTo(AppSection.album, albumId);
+          navigateTo(AppSection.album, albumId?.toString());
         }
       case 'lyrics':
         LyricsReaderDialog.show(context, trackId, title);
@@ -302,7 +298,7 @@ class TrackContextActions {
         final ctx = appContextSignal.value;
         if (ctx != null) {
           try {
-            await rust.deleteDownloadedTrack(ctx: ctx, trackId: trackId);
+            await ctx.deleteDownloadedTrack(trackId: trackId);
             showAppSuccess('Трек удален из загрузок');
             unawaited(refreshDownloadedTracks());
           } on Object catch (e) {
@@ -353,8 +349,7 @@ class TrackContextActions {
     downloadingTracksSignal.value = {...downloadingTracksSignal.value, trackId};
 
     try {
-      final paths = await rust.downloadTracks(
-        ctx: ctx,
+      final paths = await ctx.downloadTracks(
         trackIds: [trackId],
         toCache: mode == DownloadMode.cache,
       );

@@ -3,8 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
-import 'package:yayma/src/rust/api/hotkeys.dart' as rust;
-import 'package:yayma/src/rust/api/models.dart' as rust;
+import 'package:yayma/src/rust_models.dart' as rust;
 
 /// Global hotkeys live entirely in Rust (`src/rust/src/app/hotkeys.rs`):
 /// persistence, registration and dispatch to the audio actor / library
@@ -21,6 +20,16 @@ enum GlobalHotkeyAction {
   seekForward,
   likeTrack,
   dislikeTrack;
+
+  rust.HotkeyAction get rustAction => switch (this) {
+    GlobalHotkeyAction.playPause => rust.HotkeyAction.playPause,
+    GlobalHotkeyAction.previousTrack => rust.HotkeyAction.previousTrack,
+    GlobalHotkeyAction.nextTrack => rust.HotkeyAction.nextTrack,
+    GlobalHotkeyAction.seekBackward => rust.HotkeyAction.seekBackward,
+    GlobalHotkeyAction.seekForward => rust.HotkeyAction.seekForward,
+    GlobalHotkeyAction.likeTrack => rust.HotkeyAction.likeTrack,
+    GlobalHotkeyAction.dislikeTrack => rust.HotkeyAction.dislikeTrack,
+  };
 
   String get title => switch (this) {
     GlobalHotkeyAction.playPause => 'Воспроизведение и пауза',
@@ -121,16 +130,12 @@ class GlobalHotkeyService {
     if (!isSupported) return;
     if (appContextSignal.value == null) return;
 
-    final settings = await runRustFetch<rust.HotkeySettingsDto?>(
-      (ctx) => rust.getHotkeySettings(ctx: ctx),
-    );
-    if (settings == null) return;
-    _syncFromRust(settings);
+    _syncFromRust(appContextSignal.value!.hotkeySettings);
   }
 
   static Future<void> setAllEnabled({required bool enabled}) async {
     final settings = await runRustFetch<rust.HotkeySettingsDto?>(
-      (ctx) => rust.setHotkeysEnabled(ctx: ctx, enabled: enabled),
+      (ctx) => ctx.setHotkeysEnabled(enabled: enabled),
     );
     if (settings == null) return;
     _syncFromRust(settings);
@@ -141,9 +146,8 @@ class GlobalHotkeyService {
     required bool enabled,
   }) async {
     final settings = await runRustFetch<rust.HotkeySettingsDto?>(
-      (ctx) => rust.setHotkeyBindingEnabled(
-        ctx: ctx,
-        action: action.name,
+      (ctx) => ctx.setHotkeyBindingEnabled(
+        action: action.rustAction,
         enabled: enabled,
       ),
     );
@@ -158,35 +162,33 @@ class GlobalHotkeyService {
     RecordedHotkey combo,
   ) async {
     final result = await runRustFetch<rust.HotkeyUpdateResultDto?>(
-      (ctx) => rust.setHotkeyBinding(
-        ctx: ctx,
-        action: action.name,
-        usbHidUsage: BigInt.from(combo.usbHidUsage),
-        ctrl: combo.ctrl,
-        alt: combo.alt,
-        shift: combo.shift,
-        meta: combo.meta,
+      (ctx) => ctx.setHotkeyBinding(
+        action: action.rustAction,
+        chord: rust.HotkeyChordDto(
+          usbHidUsage: BigInt.from(combo.usbHidUsage),
+          ctrl: combo.ctrl,
+          alt: combo.alt,
+          shift: combo.shift,
+          meta: combo.meta,
+        ),
       ),
     );
     if (result == null) return 'Не удалось сохранить сочетание';
-    if (result.conflictWith case final conflictName?) {
-      final conflict = _actionOrNull(conflictName);
-      return 'Это сочетание уже назначено для действия '
-          '«${conflict?.title ?? conflictName}»';
-    }
-    if (result.invalidKey) {
-      return 'Эта клавиша не может использоваться в сочетании';
-    }
-    final settings = result.settings;
-    if (settings != null) {
-      _syncFromRust(settings);
-    }
-    return null;
+    return switch (result) {
+      rust.HotkeyUpdateResultDto_Conflict(:final action) =>
+        'Это сочетание уже назначено для действия «${_fromRustAction(action).title}»',
+      rust.HotkeyUpdateResultDto_InvalidKey() =>
+        'Эта клавиша не может использоваться в сочетании',
+      rust.HotkeyUpdateResultDto_Updated(:final field0) => () {
+        _syncFromRust(field0);
+        return null;
+      }(),
+    };
   }
 
   static Future<void> resetDefaults() async {
     final settings = await runRustFetch<rust.HotkeySettingsDto?>(
-      (ctx) => rust.resetHotkeyDefaults(ctx: ctx),
+      (ctx) => ctx.resetHotkeyDefaults(),
     );
     if (settings == null) return;
     _syncFromRust(settings);
@@ -195,7 +197,7 @@ class GlobalHotkeyService {
   /// Unregister everything (called on app quit). Registrations die with the
   /// process anyway; this just makes the shutdown explicit.
   static Future<void> dispose() => runRustAction((ctx) async {
-    await rust.disposeHotkeys(ctx: ctx);
+    await ctx.disposeHotkeys();
   });
 
   static String formatCombo({
@@ -246,24 +248,27 @@ class GlobalHotkeyService {
     _hotkeysEnabled = settings.enabled;
     _bindings = [
       for (final dto in settings.bindings)
-        if (_actionOrNull(dto.action) case final action?)
-          GlobalHotkeyBinding(
-            action: action,
-            enabled: dto.enabled,
-            key: dto.key,
-            ctrl: dto.ctrl,
-            alt: dto.alt,
-            shift: dto.shift,
-            meta: dto.meta,
-          ),
+        GlobalHotkeyBinding(
+          action: _fromRustAction(dto.action),
+          enabled: dto.enabled,
+          key: dto.key,
+          ctrl: dto.ctrl,
+          alt: dto.alt,
+          shift: dto.shift,
+          meta: dto.meta,
+        ),
     ];
     _changeNotifier.value++;
   }
 
-  static GlobalHotkeyAction? _actionOrNull(String name) {
-    for (final action in GlobalHotkeyAction.values) {
-      if (action.name == name) return action;
-    }
-    return null;
-  }
+  static GlobalHotkeyAction _fromRustAction(rust.HotkeyAction action) =>
+      switch (action) {
+        rust.HotkeyAction.playPause => GlobalHotkeyAction.playPause,
+        rust.HotkeyAction.previousTrack => GlobalHotkeyAction.previousTrack,
+        rust.HotkeyAction.nextTrack => GlobalHotkeyAction.nextTrack,
+        rust.HotkeyAction.seekBackward => GlobalHotkeyAction.seekBackward,
+        rust.HotkeyAction.seekForward => GlobalHotkeyAction.seekForward,
+        rust.HotkeyAction.likeTrack => GlobalHotkeyAction.likeTrack,
+        rust.HotkeyAction.dislikeTrack => GlobalHotkeyAction.dislikeTrack,
+      };
 }

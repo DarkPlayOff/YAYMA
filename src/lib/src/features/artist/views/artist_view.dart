@@ -18,8 +18,7 @@ import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/library/views/track_tile.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
-import 'package:yayma/src/rust/api/content.dart' as rust;
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 class ArtistView extends StatefulWidget {
   final String? artistId;
@@ -90,27 +89,22 @@ class _ArtistViewState extends State<ArtistView> {
     _isError.value = null;
 
     try {
-      final details = await rust.getArtistDetails(
-        ctx: ctx,
+      final details = await ctx.getArtistDetails(
         artistId: id,
         page: 0,
         pageSize: _pageSize,
       );
-      // A null response leaves the artist empty; the view renders its own
-      // "not found" state for that.
-      if (details != null) {
-        _artist.value = SimpleArtistDto(
-          id: details.id,
-          name: details.name,
-          coverUrl: details.coverUrl,
-          likesCount: details.likesCount,
-          monthlyListeners: details.monthlyListeners,
-        );
-        _tracks.value = details.tracks;
-        _albums.value = details.albums;
-        _totalTracks.value = details.totalTracks;
-        _currentPage = 0;
-      }
+      _artist.value = SimpleArtistDto(
+        id: details.id,
+        name: details.name,
+        coverUrl: details.coverUrl,
+        likesCount: details.likesCount,
+        monthlyListeners: details.monthlyListeners,
+      );
+      _tracks.value = details.tracks;
+      _albums.value = details.albums;
+      _totalTracks.value = details.totalTracks;
+      _currentPage = 0;
     } on Object catch (e) {
       _isError.value = e;
     } finally {
@@ -133,14 +127,13 @@ class _ArtistViewState extends State<ArtistView> {
     _isLoading.value = true;
 
     try {
-      final details = await rust.getArtistDetails(
-        ctx: ctx,
+      final details = await ctx.getArtistDetails(
         artistId: id,
         page: page,
         pageSize: _pageSize,
       );
       // A refresh may have reset the list while this page was in flight.
-      if (details != null && page == _currentPage + 1) {
+      if (page == _currentPage + 1) {
         _currentPage = page;
         _tracks.value = [..._tracks.value, ...details.tracks];
       }
@@ -362,7 +355,7 @@ class _ArtistViewState extends State<ArtistView> {
                   },
                   onTitleTap: () {
                     if (track.albumId != null) {
-                      navigateTo(AppSection.album, track.albumId);
+                      navigateTo(AppSection.album, track.albumId?.toString());
                     }
                   },
                 );

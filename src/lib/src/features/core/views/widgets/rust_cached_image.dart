@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/services/app_logger.dart';
 import 'package:yayma/src/features/core/utils/lru_map.dart';
-import 'package:yayma/src/rust/api/simple.dart';
 
 const List<int> coverSizePicks = [
   30,
@@ -145,7 +144,7 @@ class _RustCachedImageState extends State<RustCachedImage> {
         return;
       }
 
-      final path = await getCachedImagePath(ctx: ctx, url: url);
+      final path = await ctx.getCachedImagePath(url: url);
       if (mounted && _lastUrl == url) {
         if (path != null) {
           _pathCache[url] = path;

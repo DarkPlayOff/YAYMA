@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
-import 'package:yayma/src/rust/api/rooms.dart';
+import 'package:yayma/src/rust_models.dart';
 
 /// Pending room-queue edits, shown to the host at the top of the app so they
 /// can be answered without opening the queue. Stays until answered: the server
@@ -44,10 +44,10 @@ class _Banner extends StatelessWidget {
         items.where((item) => item.trackId == id).firstOrNull?.title ?? id;
 
     return switch (request.op) {
-      RoomQueueOpDto_Add(field0: final item) => 'добавить «${item.title}»',
-      RoomQueueOpDto_Remove(field0: final id) => 'убрать «${titleOf(id)}»',
-      RoomQueueOpDto_Move(field0: final id, field1: final to) =>
-        'переместить «${titleOf(id)}» на ${to + 1}',
+      RoomQueueOpDto_Add(:final item) => 'добавить «${item.title}»',
+      RoomQueueOpDto_Remove(:final trackId) => 'убрать «${titleOf(trackId)}»',
+      RoomQueueOpDto_Move(:final trackId, :final to) =>
+        'переместить «${titleOf(trackId)}» на ${to + 1}',
     };
   }
 

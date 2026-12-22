@@ -1,4 +1,4 @@
-use crate::api::models::{LyricItemDto, LyricsLineDto};
+use crate::model::{LyricItemDto, LyricsLineDto};
 
 /// Gaps longer than this become an explicit pause instead of one long line.
 const LONG_GAP_MS: i64 = 5_000;
@@ -111,7 +111,7 @@ pub fn build_timeline(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::models::LyricsWordDto;
+    use crate::model::LyricsWordDto;
 
     fn line(start_ms: i64, text: &str) -> LyricsLineDto {
         LyricsLineDto {

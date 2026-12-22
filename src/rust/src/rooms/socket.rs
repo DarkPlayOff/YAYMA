@@ -27,7 +27,7 @@ pub(super) enum Loaded {
     Arrived {
         // Boxed: a full `Track` dwarfs the failure variant, and this travels
         // one hop through a channel, not in bulk.
-        track: Box<crate::api::models::Track>,
+        track: Box<yandex_music::model::track::Track>,
         track_id: String,
         position_ms: u64,
         playing: bool,
@@ -106,7 +106,7 @@ pub(super) async fn run(
                 match outcome {
                     Outcome::Shutdown => break,
                     Outcome::Closed(reason) => {
-                        emit(RoomEvent::Closed(reason));
+                        emit(RoomEvent::Closed { reason });
                         break;
                     }
                     Outcome::Failed(message) => {
@@ -136,10 +136,10 @@ pub(super) async fn run(
                 }
                 if !outage_notified {
                     outage_notified = true;
-                    ctx.send_event(AppEvent::Notification(
-                        "Комната".into(),
-                        "Соединение потеряно — переподключаемся".into(),
-                    ));
+                    ctx.send_event(AppEvent::Notification {
+                        title: "Комната".into(),
+                        message: "Соединение потеряно — переподключаемся".into(),
+                    });
                 }
                 tracing::warn!(%error, "room_reconnect_failed");
             }
@@ -291,6 +291,14 @@ impl Role {
             Self::Host => "host",
             Self::Listener => "listener",
             Self::Unjoined => "",
+        }
+    }
+
+    fn room_role(self) -> Option<RoomRole> {
+        match self {
+            Self::Host => Some(RoomRole::Host),
+            Self::Listener => Some(RoomRole::Listener),
+            Self::Unjoined => None,
         }
     }
 }
@@ -460,7 +468,9 @@ impl<'a> Conn<'a> {
             proto::ServerMsg::State { state, .. } => self.on_state(state).await,
             proto::ServerMsg::Members { members } => {
                 let members = members.iter().map(Into::into).collect();
-                emit(RoomEvent::Members(self.role.name().to_string(), members));
+                if let Some(role) = self.role.room_role() {
+                    emit(RoomEvent::Members { role, members });
+                }
                 Ok(())
             }
             proto::ServerMsg::Queue { queue } => {
@@ -480,7 +490,7 @@ impl<'a> Conn<'a> {
                 from_id, accept, ..
             } => {
                 if from_id == self.self_id {
-                    emit(RoomEvent::QueueResolved(accept));
+                    emit(RoomEvent::QueueResolved { accepted: accept });
                 }
                 Ok(())
             }
@@ -489,9 +499,9 @@ impl<'a> Conn<'a> {
                 Ok(())
             }
             proto::ServerMsg::Latency { entries } => {
-                emit(RoomEvent::Latency(
-                    entries.into_iter().map(Into::into).collect(),
-                ));
+                emit(RoomEvent::Latency {
+                    entries: entries.into_iter().map(Into::into).collect(),
+                });
                 Ok(())
             }
             proto::ServerMsg::Closed { reason } => Err(self.refused(close_reason(&reason))),
@@ -536,12 +546,14 @@ impl<'a> Conn<'a> {
             members = members.len(),
             "room joined"
         );
-        emit(RoomEvent::Joined(
-            code,
-            self.role.name().to_string(),
-            members,
-            state.as_ref().map(Into::into),
-        ));
+        if let Some(role) = self.role.room_role() {
+            emit(RoomEvent::Joined {
+                code,
+                role,
+                members,
+                state: state.as_ref().map(Into::into),
+            });
+        }
         if let Some(queue) = &queue {
             // A join (and a reconnect) carries the window too, so the player
             // starts with a real queue, not a single track.
@@ -588,7 +600,9 @@ impl<'a> Conn<'a> {
     }
 
     async fn on_state(&mut self, state: proto::Snapshot) -> Step {
-        emit(RoomEvent::State((&state).into()));
+        emit(RoomEvent::State {
+            state: (&state).into(),
+        });
         if self.role.is_listener() {
             // Same overlap as the host, so the room transitions together
             // instead of one side running ahead and being pulled back by the
@@ -656,8 +670,10 @@ impl<'a> Conn<'a> {
         if is_terminal_error(&code) {
             return Err(Outcome::Closed(reason));
         }
-        self.ctx
-            .send_event(AppEvent::Notification("Комната".into(), reason));
+        self.ctx.send_event(AppEvent::Notification {
+            title: "Комната".into(),
+            message: reason,
+        });
         Ok(())
     }
 
@@ -690,7 +706,9 @@ impl<'a> Conn<'a> {
         if !self.role.is_host() {
             self.published_queue = Some(queue.clone());
         }
-        emit(RoomEvent::Queue(queue.into()));
+        emit(RoomEvent::Queue {
+            queue: queue.into(),
+        });
     }
 
     /// Asks the host's UI to answer an edit, keeping the real op here so an
@@ -703,7 +721,7 @@ impl<'a> Conn<'a> {
             op: (&op).into(),
         };
         self.pending.push((id, op));
-        emit(RoomEvent::QueueRequest(request));
+        emit(RoomEvent::QueueRequest { request });
     }
 
     /// Applies an edit to the host's player in the background and answers the

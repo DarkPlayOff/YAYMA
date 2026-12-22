@@ -8,7 +8,7 @@ import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/playback/views/audio_settings.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 class CommonQualitySelector extends SignalWidget {
   final Color? accentColor;
@@ -91,7 +91,7 @@ class CommonQualitySelector extends SignalWidget {
                 final selectedDevice = selectedAudioDeviceSignal.value;
                 return <AppContextMenuItem<dynamic>>[
                   AppContextMenuItem<dynamic>(
-                    value: const _DeviceChoice(''),
+                    value: const _DeviceChoice(null),
                     label: 'По умолчанию',
                     icon: Icons.computer_rounded,
                     isSelected: selectedDevice == null,
@@ -99,11 +99,11 @@ class CommonQualitySelector extends SignalWidget {
                   ),
                   ...devices.map(
                     (device) => AppContextMenuItem<dynamic>(
-                      value: _DeviceChoice(device),
-                      label: device,
+                      value: _DeviceChoice(device.id),
+                      label: device.name,
                       icon: Icons.speaker_rounded,
-                      isSelected: device == selectedDevice,
-                      color: device == selectedDevice ? accentColor : null,
+                      isSelected: device.id == selectedDevice,
+                      color: device.id == selectedDevice ? accentColor : null,
                     ),
                   ),
                 ];
@@ -129,7 +129,7 @@ class CommonQualitySelector extends SignalWidget {
             if (val is AudioQuality) {
               unawaited(PlaybackController.setQuality(val));
             } else if (val is _DeviceChoice) {
-              unawaited(setAudioDevice(val.name));
+              unawaited(setAudioDevice(val.id));
             } else if (val == 'eq') {
               unawaited(refreshEqualizer());
               unawaited(refreshAudioEffects());
@@ -170,8 +170,8 @@ class CommonQualitySelector extends SignalWidget {
 /// Output device choice inside the quality menu; wrapped so arbitrary
 /// device names can never collide with the other menu values.
 class _DeviceChoice {
-  const _DeviceChoice(this.name);
-  final String name;
+  const _DeviceChoice(this.id);
+  final String? id;
 }
 
 class _QualityIcon extends StatelessWidget {

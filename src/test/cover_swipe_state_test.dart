@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/shell/views/layout/mobile_cover_swipe.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 const _travel = 300.0;
 
@@ -45,6 +45,7 @@ PlaybackState _state(
     queueRevision: 0,
     currentTrack: trackId == null ? null : _track(trackId),
     currentWaveSeeds: const [],
+    canResetWave: false,
   );
 }
 

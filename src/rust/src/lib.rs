@@ -1,9 +1,16 @@
 pub mod api;
-pub use crate::api::simple::*;
 pub mod app;
 pub mod audio;
 pub mod auth;
+pub mod content;
+pub mod download;
+pub mod error;
+pub mod model;
+pub mod playback;
+pub mod settings;
 pub mod storage;
+pub mod updates;
+pub mod version;
 pub mod db {
     pub use crate::storage::db::*;
 }
@@ -18,6 +25,7 @@ pub mod db {
 )]
 mod frb_generated;
 pub mod http;
+pub mod library;
 pub mod lyrics;
 pub mod rooms;
 pub mod spoof;

@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::lyrics::{CLIENT, ParsedLine, ParsedWord};
+use crate::lyrics::{CLIENT, ParsedLine, ParsedWord, ProviderError};
 
 const BASE_URL: &str = "https://api.lrcmux.dev";
 
@@ -103,7 +103,7 @@ pub async fn get_lyrics(
     artist: &str,
     duration: i32,
     album: Option<&str>,
-) -> Result<Option<Vec<ParsedLine>>, ()> {
+) -> Result<Option<Vec<ParsedLine>>, ProviderError> {
     let mut req = CLIENT
         .get(format!("{BASE_URL}/get"))
         .header("User-Agent", USER_AGENT)
@@ -117,15 +117,15 @@ pub async fn get_lyrics(
         req = req.query(&[("album", album)]);
     }
 
-    let resp = req.send().await.map_err(|_| ())?;
+    let resp = req.send().await.map_err(|_| ProviderError {})?;
     // 404 is the provider's normal "no lyrics for this track", not a failure.
     if matches!(resp.status(), reqwest::StatusCode::NOT_FOUND) {
         return Ok(None);
     }
     if !resp.status().is_success() {
-        return Err(());
+        return Err(ProviderError {});
     }
-    let parsed: LyricsResponse = resp.json().await.map_err(|_| ())?;
+    let parsed: LyricsResponse = resp.json().await.map_err(|_| ProviderError {})?;
     Ok(convert(parsed))
 }
 

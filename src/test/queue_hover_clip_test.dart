@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/playback/views/queue_panel.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 SimpleTrackDto _track(int index) => SimpleTrackDto(
   id: '$index',
@@ -34,6 +34,7 @@ void main() {
       queueRevision: 0,
       currentTrack: _track(-1),
       currentWaveSeeds: const [],
+      canResetWave: false,
     );
 
     await tester.pumpWidget(

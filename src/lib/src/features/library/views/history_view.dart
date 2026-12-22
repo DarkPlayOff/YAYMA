@@ -11,7 +11,7 @@ import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/library/providers/history_provider.dart';
 import 'package:yayma/src/features/library/views/track_tile.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 /// Server-side listening history (the `/plays` reports), shown as a library
 /// tab and loaded 50 entries at a time while scrolling.

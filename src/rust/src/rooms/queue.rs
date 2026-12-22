@@ -90,12 +90,9 @@ pub(super) fn queue_state(
                     // its own account.
                     // A cover over the cap is dropped, not clipped: a cut-off
                     // URL is guaranteed to 404 and would show an error icon.
-                    cover: crate::api::models::cover_ref(
-                        track,
-                        crate::api::models::COVER_SIZE_MEDIUM,
-                    )
-                    .filter(|url| url.len() <= QUEUE_COVER_BYTES)
-                    .unwrap_or_default(),
+                    cover: crate::model::cover_ref(track, crate::model::COVER_SIZE_MEDIUM)
+                        .filter(|url| url.len() <= QUEUE_COVER_BYTES)
+                        .unwrap_or_default(),
                 })
                 .collect(),
             index: (index - start) as u32,
@@ -127,11 +124,15 @@ pub(super) async fn publish_window_to_player(ctx: &AppContext, queue: &proto::Qu
 /// The room window as playable tracks. A queue row carries only what a row
 /// needs, which is also the minimum a player accepts: ids, title, artists,
 /// duration and cover.
-pub(super) fn room_tracks(queue: &proto::QueueState) -> im::Vector<crate::api::models::Track> {
+pub(super) fn room_tracks(
+    queue: &proto::QueueState,
+) -> im::Vector<yandex_music::model::track::Track> {
     queue.items.iter().filter_map(track_from_item).collect()
 }
 
-pub(super) fn track_from_item(item: &proto::QueueItem) -> Option<crate::api::models::Track> {
+pub(super) fn track_from_item(
+    item: &proto::QueueItem,
+) -> Option<yandex_music::model::track::Track> {
     // Deserialising keeps this in step with the model: a field rename breaks
     // here (as a missing track) instead of silently playing a blank row.
     serde_json::from_value(serde_json::json!({
@@ -265,7 +266,7 @@ mod tests {
         // 16 KiB inbound limit has to hold. Worst case: every field at its
         // byte cap, text JSON escapes to two bytes per char, and a full cover.
         let escaped = "\"".repeat(200);
-        let track: crate::api::models::Track = serde_json::from_value(serde_json::json!({
+        let track: yandex_music::model::track::Track = serde_json::from_value(serde_json::json!({
             "id": escaped,
             "realId": escaped,
             "title": escaped,
@@ -319,7 +320,7 @@ mod tests {
         );
         // The cover survives so the carousel has art after a native advance.
         assert_eq!(
-            crate::api::models::cover_ref(&track, crate::api::models::COVER_SIZE_MEDIUM).as_deref(),
+            crate::model::cover_ref(&track, crate::model::COVER_SIZE_MEDIUM).as_deref(),
             Some("https://avatars.yandex.net/get-music-content/1/a/600x600")
         );
     }

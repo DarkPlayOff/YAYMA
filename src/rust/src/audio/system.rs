@@ -169,7 +169,7 @@ impl AudioSystem {
                     .ok()
                     .flatten();
                 let disliked: Vec<String> = db
-                    .load_setting(crate::api::library::DISLIKED_TRACKS_KEY)
+                    .load_setting(crate::library::DISLIKED_TRACKS_KEY)
                     .await
                     .ok()
                     .flatten()

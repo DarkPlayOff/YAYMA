@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 PlaybackState _state({
   int volume = 100,
@@ -26,6 +26,7 @@ PlaybackState _state({
     isSpoofed: false,
   ),
   currentWaveSeeds: const [],
+  canResetWave: false,
 );
 
 void main() {

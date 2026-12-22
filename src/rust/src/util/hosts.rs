@@ -12,7 +12,9 @@ fn host_of(url: &str) -> Option<String> {
     if parsed.scheme() != "https" {
         return None;
     }
-    parsed.host_str().map(|host| host.trim_end_matches('.').to_ascii_lowercase())
+    parsed
+        .host_str()
+        .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
 }
 
 fn domain_is(host: &str, domain: &str) -> bool {
@@ -52,9 +54,16 @@ pub fn is_public_url(url: &str) -> bool {
     if parsed.scheme() != "https" {
         return false;
     }
-    match parsed.host_str().and_then(|h| h.trim_matches(['[', ']']).parse::<IpAddr>().ok()) {
+    match parsed
+        .host_str()
+        .and_then(|h| h.trim_matches(['[', ']']).parse::<IpAddr>().ok())
+    {
         Some(IpAddr::V4(ip)) => {
-            !ip.is_loopback() && !ip.is_private() && !ip.is_link_local() && !ip.is_unspecified() && !ip.is_multicast()
+            !ip.is_loopback()
+                && !ip.is_private()
+                && !ip.is_link_local()
+                && !ip.is_unspecified()
+                && !ip.is_multicast()
         }
         Some(IpAddr::V6(ip)) => {
             let first = ip.segments()[0];
@@ -103,8 +112,12 @@ mod tests {
         assert!(is_yandex_cover_host(
             "https://music-avatars.music.yandex.net/x"
         ));
-        assert!(!is_yandex_cover_host("https://avatars.yandex.net.evil.example/x"));
-        assert!(!is_yandex_cover_host("https://avatars.yandex.net@evil.example/x"));
+        assert!(!is_yandex_cover_host(
+            "https://avatars.yandex.net.evil.example/x"
+        ));
+        assert!(!is_yandex_cover_host(
+            "https://avatars.yandex.net@evil.example/x"
+        ));
         assert!(!is_yandex_cover_host("https://strm.yandex.net/x"));
         assert!(!is_yandex_cover_host("http://avatars.yandex.net/x"));
     }

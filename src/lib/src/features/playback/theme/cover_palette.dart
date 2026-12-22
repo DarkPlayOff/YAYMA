@@ -15,7 +15,6 @@ import 'package:yayma/src/features/core/theme/app_theme.dart';
 import 'package:yayma/src/features/core/utils/lru_map.dart';
 import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
-import 'package:yayma/src/rust/api/simple.dart' as rust;
 
 // Keep only the covers around the current queue position. Apart from avoiding
 // repeated palette extraction when going back, this lets the normal next-track
@@ -78,7 +77,7 @@ Future<List<Color>> _loadCoverTint(String requestUrl, Uri? localUri) async {
     } else {
       final ctx = appContextSignal.value;
       if (ctx == null) return const [];
-      path = await rust.getCachedImagePath(ctx: ctx, url: requestUrl);
+      path = await ctx.getCachedImagePath(url: requestUrl);
     }
     if (path == null) return const [];
     return await _colorsOfFile(path);
@@ -275,7 +274,7 @@ Future<ColorScheme?> _extractCoverScheme(String url) async {
     final ctx = appContextSignal.value;
     if (ctx == null) return null;
 
-    final path = await rust.getCachedImagePath(ctx: ctx, url: url);
+    final path = await ctx.getCachedImagePath(url: url);
     if (path == null) return null;
 
     final file = File(path);

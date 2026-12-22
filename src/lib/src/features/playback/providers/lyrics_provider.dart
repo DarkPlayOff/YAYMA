@@ -1,8 +1,7 @@
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/utils/lru_map.dart';
-import 'package:yayma/src/rust/api/content.dart';
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 sealed class LyricItem {
   final Duration time;
@@ -92,19 +91,14 @@ FutureSignal<LyricsResult> lyricsSignal(String trackId) {
     // No context yet is not a provider failure: don't cache it as one.
     if (ctx == null) return LyricsResult([], '');
     try {
-      final result = await getLyrics(ctx: ctx, trackId: trackId);
+      final result = await ctx.getLyrics(trackId: trackId);
       if (result == null) return LyricsResult([], '');
-      // Rust returns an empty provider name for a transient transport/provider
-      // failure (as opposed to null for genuine no-lyrics/instrumental), so
-      // record the retry TTL while keeping the same empty UI state.
-      if (result.providerName.isEmpty) {
-        _lyricsFailedAt[trackId] = DateTime.now();
-        return LyricsResult([], '');
-      }
       return LyricsResult(_toLyricItems(result.timeline), result.providerName);
     } on Object {
+      // A transient provider failure retries after the TTL instead of being
+      // pinned as "no lyrics".
       _lyricsFailedAt[trackId] = DateTime.now();
-      rethrow;
+      return LyricsResult([], '');
     }
   });
   _lyricsCache[trackId] = created;

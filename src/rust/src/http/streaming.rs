@@ -1,5 +1,5 @@
 use super::*;
-use crate::api::models::AudioQuality;
+use crate::model::AudioQuality;
 use std::collections::HashMap;
 use yandex_music::api::track::{
     get_file_info::GetFileInfoOptions, get_file_info_batch::GetFileInfoBatchOptions,

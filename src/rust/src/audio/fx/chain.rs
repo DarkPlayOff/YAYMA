@@ -9,6 +9,7 @@ use super::param::{EffectHandle, EffectParams};
 /// RT slot: DSP effect plus its shared params. The audio thread touches only
 /// this; `process_block` must never block or allocate (scratch lives in
 /// `EffectChain`, preallocated via `new`/`ensure_capacity`).
+#[flutter_rust_bridge::frb(opaque)]
 struct EffectSlot {
     effect: Box<dyn Effect>,
     params: Arc<EffectParams>,
@@ -16,6 +17,7 @@ struct EffectSlot {
 
 /// Registry + slots layer: owns DSP slots and the id->`EffectHandle` map.
 /// Adapters (`modules::*`) do DSP; primitives (`super::biquad/delay`) do math.
+#[flutter_rust_bridge::frb(opaque)]
 pub struct EffectChain {
     slots: Vec<EffectSlot>,
     handles: HashMap<String, EffectHandle>,

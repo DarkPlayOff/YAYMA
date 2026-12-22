@@ -8,8 +8,7 @@ import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/playback/providers/lyrics_provider.dart';
-import 'package:yayma/src/rust/api/content.dart' as rust;
-import 'package:yayma/src/rust/api/models.dart';
+import 'package:yayma/src/rust_models.dart';
 
 /// Lets the user disable individual lyrics sources. The order they're
 /// queried in is fixed (word-synced-capable sources first) and isn't
@@ -53,7 +52,7 @@ class _LyricsProvidersDialogState extends State<LyricsProvidersDialog> {
   Future<void> _load() async {
     final ctx = appContextSignal.value;
     if (ctx == null) return;
-    final providers = await rust.getLyricsProviderSettings(ctx: ctx);
+    final providers = await ctx.getLyricsProviderSettings();
     if (mounted) {
       setState(() {
         _providers = providers;
@@ -79,11 +78,7 @@ class _LyricsProvidersDialogState extends State<LyricsProvidersDialog> {
         );
     });
 
-    await rust.setLyricsProviderEnabled(
-      ctx: ctx,
-      id: provider.id,
-      isEnabledFlag: enabled,
-    );
+    await ctx.setLyricsProviderEnabled(provider: provider.id, enabled: enabled);
     clearLyricsCache();
   }
 

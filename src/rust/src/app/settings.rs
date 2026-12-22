@@ -37,9 +37,7 @@ pub async fn load_persisted_settings(ctx: &AppContext) {
         }
     }
 
-    if let Some(quality) =
-        parse_setting::<crate::api::models::AudioQuality>(&settings, "audio_quality")
-    {
+    if let Some(quality) = parse_setting::<crate::model::AudioQuality>(&settings, "audio_quality") {
         ctx.core.api.set_quality(quality);
     }
 
