@@ -6,7 +6,7 @@ use crate::audio::commands::AudioMessage;
 use crate::audio::queue::preview_neighbor;
 use crate::audio::wave;
 use crate::error::AppError;
-use crate::model::{QueueNeighborhoodDto, RepeatModeDto, SimpleTrackDto};
+use crate::model::{PlaybackContextKind, QueueNeighborhoodDto, RepeatModeDto, SimpleTrackDto};
 use std::time::Duration;
 
 async fn send(ctx: &AppContext, message: AudioMessage) -> Result<(), AppError> {
@@ -170,8 +170,18 @@ pub async fn queue_neighborhood(ctx: &AppContext) -> QueueNeighborhoodDto {
                 .map(|t| SimpleTrackDto::from_yandex(t, &liked_ids, &disliked_ids))
                 .collect()
         };
+        // In wave the rotor owns navigation; a persisted repeat must not
+        // leak into the preview (mirrors QueueManager::effective_repeat).
+        let repeat = if matches!(
+            signals.playback_context.get().as_ref().map(|c| c.kind),
+            Some(PlaybackContextKind::Wave)
+        ) {
+            crate::audio::enums::RepeatMode::None
+        } else {
+            signals.repeat_mode.get()
+        };
         let neighbor = |forward| {
-            preview_neighbor(count, index, signals.repeat_mode.get(), forward)
+            preview_neighbor(count, index, repeat, forward)
                 .and_then(|i| q.get(i))
                 .map(|t| SimpleTrackDto::from_yandex(t, &liked_ids, &disliked_ids))
         };

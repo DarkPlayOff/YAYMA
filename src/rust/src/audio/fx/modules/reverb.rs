@@ -6,6 +6,8 @@ use std::sync::Arc;
 pub struct Reverb {
     params: Arc<EffectParams>,
     sample_rate: f32,
+    /// Room value the tank buffers were sized for; a change rebuilds them.
+    built_room: f32,
 
     dc_cut: DcCut,
     input_lpf: OnePole,
@@ -124,6 +126,7 @@ impl Reverb {
             lfo2_phase: 0.44,
             lfo1_rate: 0.72 / sample_rate,
             lfo2_rate: 0.47 / sample_rate,
+            built_room: room,
         }
     }
 
@@ -151,6 +154,15 @@ impl Reverb {
 impl Effect for Reverb {
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let room = self.params.get(0);
+        if room != self.built_room {
+            // Tank buffers are sized from Room; without a rebuild the taps
+            // clamp at the construction-time sizes and large Room values
+            // saturate. Rebuild only on change (a slider gesture, not per
+            // block); tank history resets, like a preset switch.
+            let params = self.params.clone();
+            let sample_rate = self.sample_rate;
+            *self = Self::new(params, sample_rate);
+        }
         let rt60 = self.params.get(1);
         let damping = self.params.get(2);
         let mix = self.params.get(3);
@@ -259,5 +271,31 @@ impl Effect for Reverb {
         self.tank_delay_r2.reset();
         self.lfo1_phase = 0.1;
         self.lfo2_phase = 0.44;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::fx::Effect;
+
+    #[test]
+    fn changing_room_rebuilds_the_tank_sizes() {
+        let (_fx, params) = crate::audio::fx::modules::reverb(44100.0);
+        let mut rev = Reverb::new(params.clone(), 44100.0);
+        let small = rev.tank_delay_l1.size();
+
+        let mut left = [0.0f32; 64];
+        let mut right = [0.0f32; 64];
+        rev.process(&mut left, &mut right);
+        assert_eq!(rev.tank_delay_l1.size(), small, "no change, no rebuild");
+
+        params.set(0, 50.0);
+        rev.process(&mut left, &mut right);
+        assert_eq!(rev.built_room, 50.0);
+        assert!(
+            rev.tank_delay_l1.size() > small,
+            "Room 50 must size tanks beyond the Room 10 build"
+        );
     }
 }

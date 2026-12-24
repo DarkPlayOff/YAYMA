@@ -16,6 +16,12 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 
 const PCM_CHUNK_SAMPLES: usize = 16384;
 
+/// Bound on waiting for the decoder thread inside `refill_if_needed`.
+/// The decoder normally finishes/errors long before this (its own network
+/// timeouts); the bound only guarantees a dead network cannot park the
+/// audio thread — and with it seek/stop/next — forever.
+const STALL_BUDGET: Duration = Duration::from_secs(10);
+
 const SAMPLE_CHANNEL_CAPACITY: usize = 64;
 
 enum SampleMessage {
@@ -60,6 +66,7 @@ pub struct BufferedStreamingSource {
     total_duration: Option<Duration>,
     finished_generation: Option<u64>,
     controller: StreamController,
+    stall_budget: Duration,
 }
 
 impl Drop for BufferedStreamingSource {
@@ -87,6 +94,7 @@ impl BufferedStreamingSource {
     /// seeks always clear `pending_samples` first, so a mid-chunk generation
     /// bump cannot happen.
     fn refill_if_needed(&mut self) -> bool {
+        let mut stall_waited = Duration::ZERO;
         loop {
             let current_generation = self.generation.load(Ordering::Acquire);
             if self.pending_generation != current_generation {
@@ -94,6 +102,7 @@ impl BufferedStreamingSource {
                 self.recycle_current();
                 self.sample_pos = 0;
                 self.finished_generation = None;
+                stall_waited = Duration::ZERO;
             }
 
             if self.sample_pos < self.pending_samples.len() {
@@ -126,15 +135,15 @@ impl BufferedStreamingSource {
                 }
                 Err(TryRecvError::Empty) => {
                     // shortcut: the RT thread can block here (by design, no
-                    // manufactured silence) for as long as the decoder stalls
-                    // on the network; the real exits (channel message /
-                    // disconnect) wake recv_timeout immediately, and a
+                    // manufactured silence) while the decoder stalls on the
+                    // network, but only up to STALL_BUDGET: past it this
+                    // generation reports finished, so seek/stop/next
+                    // unblock instead of hanging on a dead network. A
                     // generation bump is only ever written by this same
-                    // thread (try_seek), so the wait length never gates
-                    // unwedging. Proper fix: an SPSC ring fed by a dedicated
-                    // thread, needed only if network stalls become frequent.
+                    // thread (try_seek), so it cannot shortcut the wait.
                     match self.rx.recv_timeout(Duration::from_millis(150)) {
                         Ok(SampleMessage::Samples(samples, msg_gen)) => {
+                            stall_waited = Duration::ZERO;
                             if msg_gen != current_generation {
                                 let _ = self.recycle_tx.try_send(samples);
                                 continue;
@@ -151,7 +160,14 @@ impl BufferedStreamingSource {
                             }
                             continue;
                         }
-                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
+                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                            stall_waited += Duration::from_millis(150);
+                            if stall_waited >= self.stall_budget {
+                                self.finished_generation = Some(current_generation);
+                                return false;
+                            }
+                            continue;
+                        }
                         Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return false,
                     }
                 }
@@ -182,6 +198,7 @@ impl BufferedStreamingSource {
             total_duration,
             finished_generation: None,
             controller,
+            stall_budget: STALL_BUDGET,
         }
     }
 }
@@ -693,6 +710,37 @@ mod tests {
         assert!(out[..300].iter().all(|&v| v == 1.0));
         assert_eq!(rig.source.read_chunk(&mut out), 0);
         assert_eq!(rig.source.read_chunk(&mut out), 0);
+    }
+
+    #[test]
+    fn refill_gives_up_after_the_stall_budget() {
+        let (_tx, rx) = cb_bounded::<SampleMessage>(1);
+        let (recycle_tx, _recycle_rx) = cb_bounded::<Vec<f32>>(1);
+        let (cmd_tx, _cmd_rx) = crossbeam_channel::unbounded::<DecoderCommand>();
+        let generation = Arc::new(AtomicU64::new(0));
+        let controller = StreamController {
+            cmd_tx,
+            generation: generation.clone(),
+        };
+        let mut source = BufferedStreamingSource::new(
+            rx,
+            recycle_tx,
+            generation,
+            NonZero::new(44100).unwrap(),
+            NonZero::new(2).unwrap(),
+            None,
+            controller,
+        );
+        source.stall_budget = Duration::from_millis(300);
+
+        let started = std::time::Instant::now();
+        assert!(
+            !source.refill_if_needed(),
+            "a silent decoder must report finished, not park the audio thread"
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        // Finished generation sticks: no second wait.
+        assert!(!source.refill_if_needed());
     }
 
     #[test]

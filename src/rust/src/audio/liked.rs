@@ -59,6 +59,8 @@ impl LikedCache {
     pub fn set_like_status(&mut self, track_id: &str, liked: bool) {
         let base_id = track_id.to_base_id().to_string();
         if liked {
+            // Like and dislike are mutually exclusive (server-side too).
+            self.disliked_ids.remove(&base_id);
             if self.liked_ids_set.insert(base_id.clone()) {
                 // Add new likes to the beginning
                 self.liked_ids.insert(0, base_id);
@@ -71,6 +73,8 @@ impl LikedCache {
     pub fn set_dislike_status(&mut self, track_id: &str, disliked: bool) {
         let base_id = track_id.to_base_id().to_string();
         if disliked {
+            self.liked_ids_set.remove(&base_id);
+            self.liked_ids.retain(|id| id != &base_id);
             self.disliked_ids.insert(base_id);
         } else {
             self.disliked_ids.remove(&base_id);
@@ -107,5 +111,27 @@ impl LikedCache {
 
     pub fn is_disliked(&self, track_id: &str) -> bool {
         self.disliked_ids.contains(track_id.to_base_id())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LikedCache;
+
+    #[test]
+    fn like_and_dislike_are_mutually_exclusive() {
+        let mut cache = LikedCache::default();
+
+        cache.set_like_status("42", true);
+        assert!(cache.is_liked("42"));
+
+        cache.set_dislike_status("42", true);
+        assert!(cache.is_disliked("42"));
+        assert!(!cache.is_liked("42"), "dislike must clear the like");
+        assert!(cache.ordered_snapshot().0.is_empty());
+
+        cache.set_like_status("42", true);
+        assert!(cache.is_liked("42"));
+        assert!(!cache.is_disliked("42"), "like must clear the dislike");
     }
 }

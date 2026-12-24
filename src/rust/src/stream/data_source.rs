@@ -75,6 +75,18 @@ fn account_wait(available: usize, last_available: &mut usize, attempts: &mut usi
     *attempts >= MAX_ATTEMPTS
 }
 
+/// Charges one timeout tick of `wait_for`: a fetch still in flight is
+/// progress (the buffer only grows when its whole range lands, and the
+/// fetch is bounded by `range_body_timeout`), so it resets the budget
+/// instead of burning it.
+fn note_wait_timeout(fetch_pending: bool, attempts: &mut usize) {
+    if fetch_pending {
+        *attempts = 0;
+    } else {
+        *attempts += 1;
+    }
+}
+
 pub struct StreamingDataSource {
     total_bytes: u64,
     buffer: Arc<Mutex<BufferState>>,
@@ -495,7 +507,7 @@ impl StreamingDataSource {
                     }
                 }
                 Err(flume::RecvTimeoutError::Timeout) => {
-                    attempts += 1;
+                    note_wait_timeout(self.buffer.lock().pending.is_some(), &mut attempts);
                 }
                 Err(_) => {
                     result = Err("fetch channel closed".into());
@@ -540,7 +552,7 @@ impl StreamingDataSource {
                     break;
                 }
                 Err(_) => {
-                    attempts += 1;
+                    note_wait_timeout(self.buffer.lock().pending.is_some(), &mut attempts);
                 }
             }
         }
@@ -760,5 +772,17 @@ mod tests {
             account_wait(64, &mut last, &mut attempts),
             "stalled fetches must time out"
         );
+    }
+
+    #[test]
+    fn wait_timeout_does_not_burn_budget_while_a_fetch_is_pending() {
+        let mut attempts = MAX_ATTEMPTS - 1;
+        note_wait_timeout(true, &mut attempts);
+        assert_eq!(attempts, 0, "in-flight fetch resets the budget");
+
+        for _ in 0..MAX_ATTEMPTS {
+            note_wait_timeout(false, &mut attempts);
+        }
+        assert_eq!(attempts, MAX_ATTEMPTS, "no fetch pending still expires");
     }
 }

@@ -97,6 +97,8 @@ pub async fn get_disliked_tracks(ctx: &AppContext) -> Result<Vec<SimpleTrackDto>
 /// so the caller can surface it.
 pub async fn toggle_like(ctx: &AppContext, track_id: String) -> Result<(), AppError> {
     let is_liked = is_track_liked(ctx, &track_id).await;
+    // Optimistic like clears a prior dislike locally; captured for rollback.
+    let was_disliked = is_track_disliked(ctx, &track_id).await;
 
     // Instant local update (Optimistic UI)
     {
@@ -140,12 +142,11 @@ pub async fn toggle_like(ctx: &AppContext, track_id: String) -> Result<(), AppEr
         // current status still equals the optimistic value.
         let should_rollback = ctx.audio.state.read().await.liked.is_liked(&track_id) == !is_liked;
         if should_rollback {
-            ctx.audio
-                .state
-                .write()
-                .await
-                .liked
-                .set_like_status(&track_id, is_liked);
+            {
+                let mut state = ctx.audio.state.write().await;
+                state.liked.set_like_status(&track_id, is_liked);
+                state.liked.set_dislike_status(&track_id, was_disliked);
+            }
             let base_id = track_id.to_base_id().to_string();
             let mut db = ctx.core.db.lock().await;
             if is_liked {
@@ -193,6 +194,8 @@ pub async fn toggle_like(ctx: &AppContext, track_id: String) -> Result<(), AppEr
 /// API failure, mirroring [`toggle_like`].
 pub async fn toggle_dislike(ctx: &AppContext, track_id: String) -> Result<(), AppError> {
     let is_disliked = is_track_disliked(ctx, &track_id).await;
+    // Optimistic dislike clears a prior like locally; captured for rollback.
+    let was_liked = is_track_liked(ctx, &track_id).await;
 
     // Instant local update
     {
@@ -217,12 +220,11 @@ pub async fn toggle_dislike(ctx: &AppContext, track_id: String) -> Result<(), Ap
         let should_rollback =
             ctx.audio.state.read().await.liked.is_disliked(&track_id) == !is_disliked;
         if should_rollback {
-            ctx.audio
-                .state
-                .write()
-                .await
-                .liked
-                .set_dislike_status(&track_id, is_disliked);
+            {
+                let mut state = ctx.audio.state.write().await;
+                state.liked.set_dislike_status(&track_id, is_disliked);
+                state.liked.set_like_status(&track_id, was_liked);
+            }
             ctx.audio.signals.library_changed.send_replace(());
             ctx.audio.signals.changed.send_replace(());
         }

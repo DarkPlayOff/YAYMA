@@ -78,8 +78,14 @@ impl PrewarmCache {
     }
 
     fn start(&mut self, id: &str) -> Option<u64> {
-        if self.contains(id) || self.entries.len() + self.in_flight.len() >= MAX_PREWARM_ENTRIES {
+        if self.contains(id) {
             return None;
+        }
+        // Ready entries are evictable (a stale prewarm must not wedge the
+        // cache for the session); only an in-flight decode blocks a start.
+        while self.entries.len() + self.in_flight.len() >= MAX_PREWARM_ENTRIES {
+            let oldest = self.order.front().cloned()?;
+            self.remove(&oldest);
         }
         self.next_generation = self.next_generation.wrapping_add(1);
         let generation = self.next_generation;
@@ -381,7 +387,46 @@ impl StreamManager {
 
 #[cfg(test)]
 mod tests {
-    use super::{PrewarmCache, average_bitrate_kbps};
+    use super::{PreparedStream, PrewarmCache, average_bitrate_kbps};
+    use crate::audio::progress::TrackProgress;
+    use crate::stream::{BufferingGate, create_streaming_session};
+    use std::io::Cursor;
+    use std::sync::Arc;
+
+    /// A real (tiny, silent) prepared stream so the cache holds a ready
+    /// entry without any network.
+    fn prepared() -> PreparedStream {
+        let data: Vec<u8> = (0..4410).flat_map(|_| 0i16.to_le_bytes()).collect();
+        let mut wav = Vec::with_capacity(44 + data.len());
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&44100u32.to_le_bytes());
+        wav.extend_from_slice(&88200u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&data);
+
+        let session = create_streaming_session(
+            Cursor::new(wav.clone()),
+            wav.len() as u64,
+            "wav".to_string(),
+            Arc::new(TrackProgress::default()),
+        )
+        .expect("in-memory wav decodes");
+        PreparedStream::new(
+            session,
+            Arc::new(TrackProgress::default()),
+            "wav".to_string(),
+            None,
+            BufferingGate::new(),
+        )
+    }
 
     #[test]
     fn average_bitrate_comes_from_size_and_duration() {
@@ -413,6 +458,22 @@ mod tests {
         cache.start("track-7").expect("first attempt starts");
         assert!(cache.start("track-7").is_none());
         assert!(!cache.has_ready("track-7"));
+    }
+
+    #[test]
+    fn a_ready_entry_is_evicted_instead_of_wedging_the_cache() {
+        let mut cache = PrewarmCache::default();
+        let generation = cache.start("track-a").expect("first attempt starts");
+        cache.finish("track-a", generation, Some(prepared()));
+        assert!(cache.has_ready("track-a"));
+
+        // Regression: a ready entry used to block every later start, so
+        // prewarming a different next track silently died for the session.
+        let gen_b = cache
+            .start("track-b")
+            .expect("second attempt evicts the ready entry");
+        assert!(!cache.has_ready("track-a"));
+        assert_eq!(cache.in_flight.get("track-b"), Some(&gen_b));
     }
 
     #[test]

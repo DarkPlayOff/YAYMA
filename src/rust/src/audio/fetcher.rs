@@ -131,7 +131,6 @@ pub struct FetchState {
     /// session is intentionally stable (see `set_wave_session`): page
     /// responses only extend this map via `remember_wave_batch`.
     wave_batch_ids: Arc<Mutex<HashMap<String, String>>>,
-    playlist_failure_requeues: u8,
     /// Signalled when a batch task finishes, so the audio actor can consume
     /// the result right away instead of waiting for the next track change.
     fetch_finished: Arc<Notify>,
@@ -153,7 +152,6 @@ impl FetchState {
             pending_track_ids: Vec::new(),
             wave_session: Arc::new(Mutex::new(None)),
             wave_batch_ids: Arc::new(Mutex::new(HashMap::new())),
-            playlist_failure_requeues: 0,
             fetch_finished: Arc::new(Notify::new()),
         }
     }
@@ -175,7 +173,6 @@ impl FetchState {
         self.result_tx = result_tx;
         self.result_rx = result_rx;
         self.pending_track_ids.clear();
-        self.playlist_failure_requeues = 0;
         *self.wave_session.lock() = None;
         self.wave_batch_ids.lock().clear();
     }
@@ -486,34 +483,24 @@ impl FetchState {
     ) -> Option<(Vec<Track>, Option<Session>, Vec<WaveTrackEvent>)> {
         match result {
             FetchTaskResult::Playlist { ids, result } => match result {
-                Ok(tracks) => {
-                    self.playlist_failure_requeues = 0;
-                    Some((tracks, None, Vec::new()))
-                }
+                Ok(tracks) => Some((tracks, None, Vec::new())),
                 Err(error) => {
                     error!(error = %error, "track_fetch_failed");
-                    if self.playlist_failure_requeues == 0 {
-                        self.pending_track_ids.splice(0..0, ids);
-                        self.playlist_failure_requeues = 1;
-                    }
+                    // Always requeue: ids are dropped only by reset()/load.
+                    // A retry happens on the next advance, not in a hot loop.
+                    self.pending_track_ids.splice(0..0, ids);
                     Some((vec![], None, Vec::new()))
                 }
             },
             FetchTaskResult::Wave {
                 result,
                 failed_feedbacks,
-            } => {
-                self.playlist_failure_requeues = 0;
-                Some(
-                    result.map_or((vec![], None, failed_feedbacks), |(tracks, session)| {
-                        (tracks, Some(session), Vec::new())
-                    }),
-                )
-            }
-            FetchTaskResult::Aborted => {
-                self.playlist_failure_requeues = 0;
-                Some((vec![], None, Vec::new()))
-            }
+            } => Some(
+                result.map_or((vec![], None, failed_feedbacks), |(tracks, session)| {
+                    (tracks, Some(session), Vec::new())
+                }),
+            ),
+            FetchTaskResult::Aborted => Some((vec![], None, Vec::new())),
         }
     }
 }
@@ -614,6 +601,29 @@ mod tests {
         let page = state.try_take_page().expect("aborted page is reported");
         assert!(page.0.is_empty());
         assert!(!state.is_fetching());
+    }
+
+    #[test]
+    fn a_playlist_batch_survives_repeated_fetch_failures() {
+        // Regression: ids were requeued once and dropped on the second
+        // failure, silently cutting a hole into the middle of the queue.
+        let mut state = FetchState::new();
+        let ids = vec!["a".to_string(), "b".to_string()];
+
+        state.handle_result(FetchTaskResult::Playlist {
+            ids: ids.clone(),
+            result: Err("network down".to_string()),
+        });
+        assert_eq!(state.pending_track_ids, ids);
+
+        // The next fetch drains the ids before retrying (fetcher.rs:325);
+        // simulate that take, then fail again.
+        state.pending_track_ids.clear();
+        state.handle_result(FetchTaskResult::Playlist {
+            ids,
+            result: Err("network still down".to_string()),
+        });
+        assert_eq!(state.pending_track_ids, vec!["a", "b"]);
     }
 
     #[test]

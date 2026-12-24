@@ -271,6 +271,13 @@ impl QueueSignals {
         let len = queue.len();
         self.inner.queue.set(queue);
         self.inner.queue_length.set(len);
+        // Every replacement bumps the revision: the UI refetches its queue
+        // window on revision change, including same-length swaps and
+        // shuffles that keep length/index. (`changed` wake-ups stay with
+        // `bump_revision` at mutation sites that need them.)
+        self.inner
+            .queue_revision
+            .update(|revision| *revision = revision.wrapping_add(1));
     }
 
     fn set_index(&self, index: usize) {
@@ -391,6 +398,18 @@ impl QueueManager {
 
     pub fn in_wave(&self) -> bool {
         matches!(*self.playback_context.lock(), PlaybackContext::Wave(_))
+    }
+
+    /// Repeat is a persisted player setting, but the wave queue is owned by
+    /// the rotor session and the actor blocks repeat toggles in wave
+    /// (system.rs parity with the desktop client) — so a persisted
+    /// Single/All must not leak into wave navigation.
+    fn effective_repeat(&self) -> RepeatMode {
+        if self.in_wave() {
+            RepeatMode::None
+        } else {
+            self.signals.repeat_mode()
+        }
     }
 
     /// A listener following a room. Everything queue-policy-related checks
@@ -617,7 +636,12 @@ impl QueueManager {
         if queue.is_empty() {
             return None;
         }
-        let repeat = self.signals.repeat_mode();
+        // The successor slid into the cursor slot (playing row removed):
+        // that is what the boundary will actually play, so preheat it.
+        if self.advance_in_place {
+            return queue.get(self.signals.index()).cloned();
+        }
+        let repeat = self.effective_repeat();
         if repeat == RepeatMode::Single {
             return queue.get(self.signals.index()).cloned();
         }
@@ -651,7 +675,7 @@ impl QueueManager {
         // still applies, because the room mirrors the host's own setting.
         let in_room = self.in_room();
 
-        if !user_skip && self.signals.repeat_mode() == RepeatMode::Single {
+        if !user_skip && self.effective_repeat() == RepeatMode::Single {
             // The cursor row starts replaying now: a pending remove-debt
             // (advance_in_place) is paid.
             self.advance_in_place = false;
@@ -684,10 +708,9 @@ impl QueueManager {
             return None;
         }
 
-        if let Some(wrap) = PlaybackPolicy::repeat_wrap_index(
-            self.signals.repeat_mode(),
-            self.signals.queue().len(),
-        ) {
+        if let Some(wrap) =
+            PlaybackPolicy::repeat_wrap_index(self.effective_repeat(), self.signals.queue().len())
+        {
             return self.advance_to(wrap);
         }
 
@@ -700,7 +723,7 @@ impl QueueManager {
         if self.in_room() {
             return None;
         }
-        let repeat = self.signals.repeat_mode();
+        let repeat = self.effective_repeat();
         let prev =
             PlaybackPolicy::prev_index(self.signals.index(), self.signals.queue().len(), repeat)?;
         // The previous row starts playing: a pending remove-debt is moot.
@@ -890,8 +913,13 @@ impl QueueManager {
         } else if index == current_index {
             let len = self.signals.queue().len();
             if len == 0 {
+                // No successor to stay put on: drop any pending debt so the
+                // still-playing removed track's end stops instead of
+                // replaying a clamped predecessor.
+                self.advance_in_place = false;
                 self.signals.set_index(0);
             } else if current_index >= len {
+                self.advance_in_place = false;
                 self.signals.set_index(len - 1);
             } else {
                 // The successor slid into the cursor slot while the removed
@@ -993,6 +1021,7 @@ impl QueueManager {
         self.advance_in_place = false;
         self.signals.set_queue(tracks);
         self.signals.set_index(index);
+        self.signals.bump_revision();
         // The prefetch window follows the new neighbours; the parked preheat is
         // the caller's business (it may now point at another track).
         self.update_prefetch_interest();
@@ -1290,12 +1319,14 @@ impl QueueManager {
             fetch_policy::prefetch_window(&queue, current_index, URL_PREFETCH_WINDOW);
 
         // Under repeat-single the gapless preheat replays the current track,
-        // so that is the session to keep prewarmed.
-        let preheat_target = if self.signals.repeat_mode() == RepeatMode::Single {
-            queue.get(current_index).cloned()
-        } else {
-            next_track
-        };
+        // so that is the session to keep prewarmed. Same for a pending
+        // remove-debt: the successor in the cursor slot plays next.
+        let preheat_target =
+            if self.advance_in_place || self.effective_repeat() == RepeatMode::Single {
+                queue.get(current_index).cloned()
+            } else {
+                next_track
+            };
 
         if let Some(next_track) = preheat_target {
             self.stream_manager.prewarm(next_track);
@@ -1571,6 +1602,66 @@ mod tests {
         let mut q = manager().await;
         q.load(PlaybackContext::Standalone, standalone(2), 1).await;
         assert!(q.peek_gapless_next().is_none());
+    }
+
+    #[tokio::test]
+    async fn wave_ignores_a_persisted_repeat_single() {
+        // Repeat is a persisted player setting and toggles are blocked in
+        // wave, so a stored Single must not replay every wave track.
+        let mut q = manager().await;
+        let session: Session = serde_json::from_str(
+            r#"{"batchId":"b","descriptionSeed":null,"pumpkin":false,
+                "radioSessionId":"r","sequence":[],"terminated":false,
+                "wave":null,"unknownSession":null}"#,
+        )
+        .expect("minimal session parses");
+        *q.playback_context.lock() = PlaybackContext::Wave(session.clone());
+        q.fetch.set_wave_session(session);
+        q.signals.set_queue(standalone(3));
+        q.signals.set_index(1);
+        q.set_repeat_mode(RepeatMode::Single);
+
+        assert_eq!(q.peek_gapless_next().unwrap().id, "t2");
+        assert_eq!(q.get_next_track().await.unwrap().id, "t2");
+    }
+
+    #[tokio::test]
+    async fn load_and_shuffle_bump_the_queue_revision() {
+        // The UI refetches its queue window on revision change alone, so a
+        // same-length load or a shuffle at index 0 must bump it.
+        let mut q = manager().await;
+        let before = q.signals.inner.queue_revision.get();
+        q.load(PlaybackContext::Standalone, standalone(3), 0).await;
+        let after_load = q.signals.inner.queue_revision.get();
+        assert!(after_load > before, "load must bump the revision");
+
+        q.toggle_shuffle();
+        assert!(
+            q.signals.inner.queue_revision.get() > after_load,
+            "shuffle toggle must bump the revision"
+        );
+    }
+
+    #[tokio::test]
+    async fn gapless_peek_after_removing_current_returns_the_successor() {
+        let mut q = manager().await;
+        q.load(PlaybackContext::Standalone, standalone(4), 1).await;
+        q.remove_track(1); // "t1" keeps playing; "t2" slides into slot 1.
+        // The preheat must park "t2" (what the boundary plays), not "t3".
+        assert_eq!(q.peek_gapless_next().unwrap().id, "t2");
+    }
+
+    #[tokio::test]
+    async fn removing_the_successor_last_clears_the_advance_debt() {
+        let mut q = manager().await;
+        q.load(PlaybackContext::Standalone, standalone(3), 1).await;
+        q.remove_track(1); // debt armed: successor t2 in the cursor slot
+        assert!(q.advance_in_place);
+        q.remove_track(1); // removes that successor; cursor clamps to t0
+        assert!(
+            !q.advance_in_place,
+            "a clamped cursor has no successor to stay put on"
+        );
     }
 
     #[tokio::test]
