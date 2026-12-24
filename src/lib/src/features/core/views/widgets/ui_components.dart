@@ -13,6 +13,8 @@ import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/rust_models.dart';
+part 'ui_components_buttons.dart';
+part 'ui_components_dialogs.dart';
 
 /// Destructive-action text color shared by context menus and dialogs.
 const Color dangerColor = Color(0xFFE57373);
@@ -463,99 +465,6 @@ class CommonDetailHeader extends StatelessWidget {
   }
 }
 
-typedef DataBuilder<T> = Widget Function(BuildContext context, T data);
-
-/// Renders screen-level async data held in a `FutureSignal`.
-///
-/// State here is split by *who reads it*, not by mechanism:
-/// * shared across screens (library, playback, settings) — module-level
-///   `Signal` next to its provider;
-/// * one screen's fetched data — `FutureSignal` + this widget, or plain
-///   signals when the user appends to the list (pagination, pull-to-refresh,
-///   as on the artist screen);
-/// * read only by the owning widget's `build`, per frame — `ValueNotifier`
-///   (hover, drag, playhead) or `setState` for one-shot changes (tab index,
-///   focus, dialog busy flag). A `Signal` would notify every watcher
-///   synchronously and needs disposal from `State`, which buys nothing when
-///   nothing else listens.
-///
-/// Rust mutations always go through `runRustAction`.
-class CommonAsyncView<T> extends StatelessWidget {
-  final AsyncState<T> state;
-  final DataBuilder<T> builder;
-  final Widget? loading;
-  final Widget Function(String error)? error;
-  final Widget? empty;
-  final bool Function(T data)? isEmpty;
-  final VoidCallback? onRetry;
-
-  const CommonAsyncView({
-    required this.state,
-    required this.builder,
-    super.key,
-    this.loading,
-    this.error,
-    this.empty,
-    this.isEmpty,
-    this.onRetry,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return state.map(
-      data: (data) {
-        if (isEmpty != null && isEmpty!(data)) {
-          return empty ?? const Center(child: Text('Пусто'));
-        }
-        return builder(context, data);
-      },
-      loading: () => loading ?? const CommonLoadingWidget(),
-      // The single nullable parameter is deliberate: signals' AsyncState.map
-      // only recognizes the error callback through `is Function(dynamic)`, and
-      // an `(Object e, _)` closure fails that check and is then called with no
-      // arguments. `Object?` is the narrowest type that still matches.
-      error: (Object? e) => error != null
-          ? error!(humanizeError(e!))
-          : CommonErrorWidget(error: e!, onRetry: onRetry),
-    );
-  }
-}
-
-class CommonDetailSliverLayout extends StatelessWidget {
-  final Widget header;
-  final List<Widget> slivers;
-  final ScrollController? controller;
-  final Future<void> Function()? onRefresh;
-
-  const CommonDetailSliverLayout({
-    required this.header,
-    required this.slivers,
-    super.key,
-    this.controller,
-    this.onRefresh,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scrollView = SmoothScroll(
-      child: CustomScrollView(
-        controller: controller,
-        physics: onRefresh != null
-            ? const AlwaysScrollableScrollPhysics()
-            : null,
-        slivers: [
-          SliverToBoxAdapter(child: header),
-          ...slivers,
-          const SliverToBoxAdapter(child: SizedBox(height: 140)),
-        ],
-      ),
-    );
-    final refresh = onRefresh;
-    if (refresh == null) return scrollView;
-    return AppRefreshIndicator(onRefresh: refresh, child: scrollView);
-  }
-}
-
 /// Shared pull-to-refresh for the whole app: branded colors,
 /// triggers on the top edge only.
 ///
@@ -668,366 +577,95 @@ class _PullHoldPhysics extends ScrollPhysics {
   }
 }
 
-/// A like/heart toggle with a springy pop and an expanding "burst" ring.
-/// Feels alive: a quick ring whoosh + pop of the heart when it's turned on.
-class AnimatedLikeButton extends StatefulWidget {
-  final bool isLiked;
-  final double size;
-  final Color? likedColor;
-  final VoidCallback? onTap;
+class CommonDetailSliverLayout extends StatelessWidget {
+  final Widget header;
+  final List<Widget> slivers;
+  final ScrollController? controller;
+  final Future<void> Function()? onRefresh;
 
-  const AnimatedLikeButton({
-    required this.isLiked,
+  const CommonDetailSliverLayout({
+    required this.header,
+    required this.slivers,
     super.key,
-    this.size = 22,
-    this.likedColor,
-    this.onTap,
+    this.controller,
+    this.onRefresh,
   });
-
-  @override
-  State<AnimatedLikeButton> createState() => _AnimatedLikeButtonState();
-}
-
-class _AnimatedLikeButtonState extends State<AnimatedLikeButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _burst = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 650),
-  );
-  late final Animation<double> _ringGrowth = CurvedAnimation(
-    parent: _burst,
-    curve: const Interval(0, 0.55, curve: Curves.easeOutCubic),
-  );
-  late final Animation<double> _ringFade = Tween<double>(
-    begin: 0.5,
-    end: 0,
-  ).animate(CurvedAnimation(parent: _burst, curve: Curves.easeOut));
-
-  @override
-  void didUpdateWidget(covariant AnimatedLikeButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!oldWidget.isLiked && widget.isLiked) {
-      _burst.forward(from: 0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _burst.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final hexSize = widget.size;
-    final color = widget.isLiked
-        ? (widget.likedColor ?? Colors.redAccent)
-        : cs.onSurfaceVariant;
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      // Local Material: ink paints here, not on a Material buried under the
-      // player backdrop, where the hover layer would be invisible.
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: widget.onTap,
-          // Matches the global iconButtonTheme corner radius so the hover
-          // backdrop looks identical to neighbouring player buttons.
-          borderRadius: BorderRadius.circular(14),
-          // Match the M3 IconButton state layer, otherwise hover is invisible.
-          hoverColor: cs.onSurfaceVariant.withValues(alpha: 0.1),
-          highlightColor: cs.onSurfaceVariant.withValues(alpha: 0.1),
-          child: SizedBox(
-            width: math.max<double>(hexSize + 12, 40),
-            height: math.max<double>(hexSize + 12, 40),
-            child: AnimatedBuilder(
-              animation: _burst,
-              builder: (context, child) {
-                return Stack(
-                  alignment: Alignment.center,
-                  clipBehavior: Clip.none,
-                  children: [
-                    if (_burst.isAnimating || _burst.value > 0)
-                      CustomPaint(
-                        size: Size(hexSize * 2.4, hexSize * 2.4),
-                        painter: _BurstPainter(
-                          progress: _ringGrowth.value,
-                          opacity: _ringFade.value,
-                          color: color,
-                        ),
-                      ),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 320),
-                      switchInCurve: Curves.easeOutBack,
-                      switchOutCurve: Curves.easeInCubic,
-                      transitionBuilder: (child, animation) {
-                        return FadeTransition(
-                          opacity: animation,
-                          child: ScaleTransition(
-                            scale: animation,
-                            child: child,
-                          ),
-                        );
-                      },
-                      child: Icon(
-                        widget.isLiked ? Icons.favorite : Icons.favorite_border,
-                        key: ValueKey<bool>(widget.isLiked),
-                        size: hexSize,
-                        color: color,
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ),
+    final scrollView = SmoothScroll(
+      child: CustomScrollView(
+        controller: controller,
+        physics: onRefresh != null
+            ? const AlwaysScrollableScrollPhysics()
+            : null,
+        slivers: [
+          SliverToBoxAdapter(child: header),
+          ...slivers,
+          const SliverToBoxAdapter(child: SizedBox(height: 140)),
+        ],
       ),
     );
+    final refresh = onRefresh;
+    if (refresh == null) return scrollView;
+    return AppRefreshIndicator(onRefresh: refresh, child: scrollView);
   }
 }
 
-class _BurstPainter extends CustomPainter {
-  final double progress;
-  final double opacity;
-  final Color color;
+typedef DataBuilder<T> = Widget Function(BuildContext context, T data);
 
-  _BurstPainter({
-    required this.progress,
-    required this.opacity,
-    required this.color,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (progress <= 0 || opacity <= 0) return;
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.2
-      ..color = color.withValues(alpha: opacity);
-    final center = size.center(Offset.zero);
-    canvas.drawCircle(center, (size.shortestSide / 2) * progress, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _BurstPainter oldDelegate) {
-    return oldDelegate.progress != progress ||
-        oldDelegate.opacity != opacity ||
-        oldDelegate.color != color;
-  }
-}
-
-/// Shared application dialog shell: one shape, one title style and standard
-/// dismiss buttons for every standard AlertDialog-based dialog.
+/// Renders screen-level async data held in a `FutureSignal`.
 ///
-/// Anything non-standard (custom positioning, bare Dialog hosts like login or
-/// the account menu) stays on raw Dialog/AlertDialog deliberately.
-class AppDialog extends StatelessWidget {
-  /// Fully custom title (e.g. a row with a close button or tabs). Takes
-  /// precedence over [title]/[titleIcon].
-  final Widget? titleWidget;
+/// State here is split by *who reads it*, not by mechanism:
+/// * shared across screens (library, playback, settings) — module-level
+///   `Signal` next to its provider;
+/// * one screen's fetched data — `FutureSignal` + this widget, or plain
+///   signals when the user appends to the list (pagination, pull-to-refresh,
+///   as on the artist screen);
+/// * read only by the owning widget's `build`, per frame — `ValueNotifier`
+///   (hover, drag, playhead) or `setState` for one-shot changes (tab index,
+///   focus, dialog busy flag). A `Signal` would notify every watcher
+///   synchronously and needs disposal from `State`, which buys nothing when
+///   nothing else listens.
+///
+/// Rust mutations always go through `runRustAction`.
+class CommonAsyncView<T> extends StatelessWidget {
+  final AsyncState<T> state;
+  final DataBuilder<T> builder;
+  final Widget? loading;
+  final Widget Function(String error)? error;
+  final Widget? empty;
+  final bool Function(T data)? isEmpty;
+  final VoidCallback? onRetry;
 
-  /// Plain-text title, rendered bold in [titleStyle] unless overridden.
-  final String? title;
-
-  /// Optional leading icon for the plain-text title row.
-  final IconData? titleIcon;
-
-  /// Style for the plain-text title. Defaults to bold onSurface.
-  final TextStyle? titleStyle;
-
-  final Widget? content;
-
-  /// Constrains content width (replaces `SizedBox(width: ...)` wrappers).
-  final double? contentWidth;
-
-  final List<Widget>? actions;
-
-  final EdgeInsetsGeometry? titlePadding;
-  final EdgeInsetsGeometry? contentPadding;
-  final EdgeInsetsGeometry? actionsPadding;
-  final ShapeBorder? shape;
-  final Color? surfaceTintColor;
-  final bool scrollable;
-
-  const AppDialog({
+  const CommonAsyncView({
+    required this.state,
+    required this.builder,
     super.key,
-    this.titleWidget,
-    this.title,
-    this.titleIcon,
-    this.titleStyle,
-    this.content,
-    this.contentWidth,
-    this.actions,
-    this.titlePadding,
-    this.contentPadding,
-    this.actionsPadding,
-    this.shape,
-    this.surfaceTintColor,
-    this.scrollable = false,
-  });
-
-  /// The app-wide dialog shape. Used automatically; exposed for the rare
-  /// dialog that needs the shape without the full shell.
-  static ShapeBorder shapeOf(BuildContext context) {
-    return RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(AppRadius.xxl),
-      side: BorderSide(
-        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.1),
-      ),
-    );
-  }
-
-  /// Standard dismiss action with default button color.
-  static Widget cancelButton(BuildContext context, [String label = 'Отмена']) {
-    return M3ETextButton(
-      onPressed: () => Navigator.pop(context),
-      child: Text(label),
-    );
-  }
-
-  /// Standard dismiss action in muted color.
-  static Widget closeButton(BuildContext context, [String label = 'Закрыть']) {
-    final cs = Theme.of(context).colorScheme;
-    return M3ETextButton(
-      onPressed: () => Navigator.pop(context),
-      child: Text(label, style: TextStyle(color: cs.onSurfaceVariant)),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final titleText = title;
-
-    var effectiveTitle = titleWidget;
-    effectiveTitle ??= titleText != null
-        ? Row(
-            children: [
-              if (titleIcon != null) ...[
-                Icon(titleIcon, color: cs.onSurface),
-                const SizedBox(width: 12),
-              ],
-              Expanded(
-                child: Text(
-                  titleText,
-                  style:
-                      titleStyle ??
-                      TextStyle(
-                        color: cs.onSurface,
-                        fontWeight: FontWeight.bold,
-                      ),
-                ),
-              ),
-            ],
-          )
-        : null;
-
-    var body = content;
-    if (body != null && contentWidth != null) {
-      body = SizedBox(width: contentWidth, child: body);
-    }
-
-    return AlertDialog(
-      shape: shape ?? shapeOf(context),
-      surfaceTintColor: surfaceTintColor,
-      titlePadding: titlePadding,
-      contentPadding: contentPadding,
-      actionsPadding: actionsPadding,
-      scrollable: scrollable,
-      title: effectiveTitle,
-      content: body,
-      actions: actions,
-    );
-  }
-}
-
-/// Single-line text prompt in the app's dialog shell: title, one field,
-/// cancel + confirm. Returns the trimmed text, or null when cancelled.
-Future<String?> showTextPromptDialog(
-  BuildContext context, {
-  required String title,
-  String hint = 'Название',
-  String confirmLabel = 'Создать',
-  String? initial,
-  bool autofocus = false,
-}) {
-  return showDialog<String>(
-    context: context,
-    builder: (dialogContext) => _TextPromptDialog(
-      title: title,
-      hint: hint,
-      confirmLabel: confirmLabel,
-      initial: initial,
-      autofocus: autofocus,
-    ),
-  ).then((value) => value?.trim());
-}
-
-/// Owns its [TextEditingController] so it is disposed with the dialog widget.
-class _TextPromptDialog extends StatefulWidget {
-  final String title;
-  final String hint;
-  final String confirmLabel;
-  final String? initial;
-  final bool autofocus;
-
-  const _TextPromptDialog({
-    required this.title,
-    required this.hint,
-    required this.confirmLabel,
-    required this.initial,
-    required this.autofocus,
+    this.loading,
+    this.error,
+    this.empty,
+    this.isEmpty,
+    this.onRetry,
   });
 
   @override
-  State<_TextPromptDialog> createState() => _TextPromptDialogState();
-}
-
-class _TextPromptDialogState extends State<_TextPromptDialog> {
-  late final TextEditingController _controller = TextEditingController(
-    text: widget.initial,
-  );
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _close([String? value]) => Navigator.of(context).pop<String>(value);
-
-  @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-
-    return AppDialog(
-      title: widget.title,
-      content: TextField(
-        controller: _controller,
-        autofocus: widget.autofocus,
-        style: TextStyle(color: cs.onSurface),
-        decoration: InputDecoration(
-          hintText: widget.hint,
-          hintStyle: TextStyle(color: cs.onSurface.withValues(alpha: 0.24)),
-          filled: true,
-          fillColor: cs.onSurface.withValues(alpha: 0.05),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(AppRadius.sm),
-            borderSide: BorderSide.none,
-          ),
-        ),
-        onSubmitted: _close,
-      ),
-      actions: [
-        AppDialog.cancelButton(context),
-        M3EFilledButton(
-          onPressed: () => _close(_controller.text),
-          child: Text(widget.confirmLabel),
-        ),
-      ],
+    return state.map(
+      data: (data) {
+        if (isEmpty != null && isEmpty!(data)) {
+          return empty ?? const Center(child: Text('Пусто'));
+        }
+        return builder(context, data);
+      },
+      loading: () => loading ?? const CommonLoadingWidget(),
+      // The single nullable parameter is deliberate: signals' AsyncState.map
+      // only recognizes the error callback through `is Function(dynamic)`, and
+      // an `(Object e, _)` closure fails that check and is then called with no
+      // arguments. `Object?` is the narrowest type that still matches.
+      error: (Object? e) => error != null
+          ? error!(humanizeError(e!))
+          : CommonErrorWidget(error: e!, onRetry: onRetry),
     );
   }
 }

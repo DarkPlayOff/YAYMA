@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 
 // signals' AsyncState.map dispatches the error callback only when it matches
 // `Function(dynamic)`; a typed `(Object e, _)` closure falls through to a

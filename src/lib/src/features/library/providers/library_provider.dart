@@ -93,24 +93,189 @@ Future<void> _loadMembership(String trackId) async {
   _cacheMembership(trackId, containing.toSet());
 }
 
-StreamSubscription<LikedTracksEvent>? _likedSub;
 final Debouncer _librarySearchDebouncer = Debouncer();
-final List<SimpleTrackDto> _likedAccum = [];
-final Set<String> _likedAccumIds = {};
-Timer? _likedFlushTimer;
-bool _likedFlushPending = false;
+const _likedFlushDelay = Duration(milliseconds: 250);
+const _likedFlushDelayHuge = Duration(milliseconds: 1000);
+const _likedHugeListThreshold = 1000;
 
-void _cancelLikedFlushTimer() {
-  _likedFlushTimer?.cancel();
-  _likedFlushTimer = null;
+/// Accumulates liked-track stream chunks (deduped by id) and publishes them
+/// throttled to the UI. One instance per stream run; disposing an instance
+/// drops its late events instead of publishing over a newer run.
+class LikedTracksLoader {
+  LikedTracksLoader({
+    required void Function(List<SimpleTrackDto> tracks) onPublish,
+    void Function(int loaded)? onLoadedCount,
+    void Function(int total)? onExpectedCount,
+    void Function(bool loading)? onLoadingChanged,
+    this.isSearch = false,
+  }) : _onPublish = onPublish,
+       _onLoadedCount = onLoadedCount,
+       _onExpectedCount = onExpectedCount,
+       _onLoadingChanged = onLoadingChanged;
+
+  /// Whether a search filter is active: suppresses the loaded counter and
+  /// the expected total.
+  final bool isSearch;
+
+  final void Function(List<SimpleTrackDto> tracks) _onPublish;
+  final void Function(int loaded)? _onLoadedCount;
+  final void Function(int total)? _onExpectedCount;
+  final void Function(bool loading)? _onLoadingChanged;
+
+  final List<SimpleTrackDto> _accum = [];
+  final Set<String> _accumIds = {};
+  Timer? _flushTimer;
+  bool _flushPending = false;
+  bool _isSequenceStart = true;
+  bool _disposed = false;
+  StreamSubscription<LikedTracksEvent>? _sub;
+
+  /// Whether a stream subscription is attached.
+  bool get hasSubscription => _sub != null;
+
+  static bool isHugeBatch(int accumulatedLength) =>
+      accumulatedLength > _likedHugeListThreshold;
+
+  static Duration flushDelayFor(int accumulatedLength) =>
+      isHugeBatch(accumulatedLength) ? _likedFlushDelayHuge : _likedFlushDelay;
+
+  Future<void> start(AppContext ctx, String? query) async {
+    if (_disposed) return;
+    StreamSubscription<LikedTracksEvent>? sub;
+    sub = ctx
+        .likedTracksStream(query: query)
+        .listen(
+          (event) {
+            if (_disposed || sub != _sub) {
+              unawaited(sub?.cancel());
+              return;
+            }
+            switch (event) {
+              case LikedTracksEvent_Reset():
+                _isSequenceStart = true;
+                _resetAccum();
+              case LikedTracksEvent_Tracks(:final tracks):
+                ingest(tracks);
+              case LikedTracksEvent_Done(:final total):
+                _cancelFlushTimer();
+                _publish();
+                _onLoadingChanged?.call(false);
+                // Keep the previous denominator when the list is empty.
+                if (!isSearch && total > 0) _onExpectedCount?.call(total);
+            }
+          },
+          onDone: () {
+            if (_disposed || sub != _sub) return;
+            _cancelFlushTimer();
+            if (_flushPending) _publish();
+            _onLoadingChanged?.call(false);
+          },
+          onError: (_) {
+            if (_disposed || sub != _sub) return;
+            _cancelFlushTimer();
+            _onLoadingChanged?.call(false);
+          },
+        );
+    _sub = sub;
+  }
+
+  /// Adds a chunk, deduping by track id. The first chunk of a sequence
+  /// publishes immediately; later chunks are published throttled.
+  void ingest(List<SimpleTrackDto> batch) {
+    if (_disposed) return;
+    for (final t in batch) {
+      if (_accumIds.add(t.id)) _accum.add(t);
+    }
+    if (!isSearch) _onLoadedCount?.call(_accum.length);
+    if (_isSequenceStart) {
+      // Fast first paint; later chunks are published throttled.
+      _isSequenceStart = false;
+      _publish();
+    } else {
+      _flushPending = true;
+      _scheduleFlush();
+    }
+  }
+
+  bool containsId(String id) => _accumIds.contains(id);
+
+  SimpleTrackDto? findById(String id) {
+    for (final t in _accum) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  void removeById(String id) {
+    _accumIds.remove(id);
+    _accum.removeWhere((t) => t.id == id);
+  }
+
+  /// Inserts [track] at the front unless its id is already accumulated.
+  bool insertFront(SimpleTrackDto track) {
+    if (!_accumIds.add(track.id)) return false;
+    _accum.insert(0, track);
+    return true;
+  }
+
+  /// Publishes immediately if a throttled flush is pending.
+  void flushNow() {
+    _cancelFlushTimer();
+    if (_disposed || !_flushPending) return;
+    _publish();
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _cancelFlushTimer();
+    final sub = _sub;
+    _sub = null;
+    // Never await: an FFI stream cancel may never complete, which used to
+    // stall logout/refresh. Late events are dropped by the `_disposed`
+    // guards in the listener and timer callbacks.
+    if (sub != null) unawaited(sub.cancel());
+  }
+
+  void _publish() {
+    _flushPending = false;
+    _onPublish(List.of(_accum));
+    if (!isSearch) _onLoadedCount?.call(_accum.length);
+  }
+
+  void _scheduleFlush() {
+    if (_flushTimer != null || _disposed) return;
+    // Huge lists: throttle UI rebuilds (each publish re-renders the list).
+    _flushTimer = Timer(flushDelayFor(_accum.length), () {
+      _flushTimer = null;
+      if (_disposed || !_flushPending) return;
+      _publish();
+    });
+  }
+
+  void _cancelFlushTimer() {
+    _flushTimer?.cancel();
+    _flushTimer = null;
+  }
+
+  void _resetAccum() {
+    _cancelFlushTimer();
+    _accum.clear();
+    _accumIds.clear();
+    _flushPending = false;
+  }
 }
 
-void _resetLikedAccum() {
-  _cancelLikedFlushTimer();
-  _likedAccum.clear();
-  _likedAccumIds.clear();
-  _likedFlushPending = false;
-}
+LikedTracksLoader? _likedLoader;
+
+LikedTracksLoader _newLikedTracksLoader({required bool isSearch}) =>
+    LikedTracksLoader(
+      isSearch: isSearch,
+      onPublish: (tracks) => likedTracksSignal.value = tracks,
+      onLoadedCount: (loaded) => likedTracksLoadedSignal.value = loaded,
+      onExpectedCount: (total) => likedTracksExpectedSignal.value = total,
+      onLoadingChanged: (loading) => isLibraryLoadingSignal.value = loading,
+    );
 
 Future<void> initLibrary() async {
   // Load only playlists as they are lightweight and might be needed for navigation
@@ -121,13 +286,11 @@ Future<void> initLibrary() async {
 
 Future<void> disposeLibrary() async {
   _librarySearchDebouncer.dispose();
-  final sub = _likedSub;
-  _likedSub = null;
-  // Never await: an FFI stream cancel may never complete, which used to stall
-  // logout before it could show the login screen. Late chunks are dropped by
-  // the `sub != _likedSub` guards.
-  unawaited(sub?.cancel());
-  _resetLikedAccum();
+  final loader = _likedLoader;
+  _likedLoader = null;
+  // The cancel is never awaited (see LikedTracksLoader.dispose): an FFI
+  // stream cancel may never complete and used to stall logout.
+  if (loader != null) unawaited(loader.dispose());
   likedTracksSignal.value = [];
   playlistsSignal.value = [];
   likedAlbumsSignal.value = [];
@@ -227,7 +390,7 @@ Future<void> refreshLikedTracks({String? query, bool force = false}) async {
   if (!force &&
       query == null &&
       likedTracksSignal.value.isNotEmpty &&
-      _likedSub != null) {
+      (_likedLoader?.hasSubscription ?? false)) {
     return;
   }
 
@@ -238,11 +401,13 @@ Future<void> refreshLikedTracks({String? query, bool force = false}) async {
   // (see `liked_tracks_stream` in the Rust layer), so syncing again here is
   // redundant and doubles the network round-trips on pull-to-refresh.
 
-  // Cancel previous subscription immediately
-  final oldSub = _likedSub;
-  _likedSub = null;
-  unawaited(oldSub?.cancel());
-  _resetLikedAccum();
+  final isSearch = query?.trim().isNotEmpty ?? false;
+  final loader = _newLikedTracksLoader(isSearch: isSearch);
+  final oldLoader = _likedLoader;
+  _likedLoader = loader;
+  // Dispose the previous run immediately; its late events are dropped by
+  // its `_disposed` guards while the FFI cancel is still in flight.
+  if (oldLoader != null) unawaited(oldLoader.dispose());
   // Reset progress for the new run; keep `expected` as last-known total
   // so "N / M" still shows a denominator during reloads.
   likedTracksLoadedSignal.value = 0;
@@ -251,87 +416,12 @@ Future<void> refreshLikedTracks({String? query, bool force = false}) async {
   // the first `Tracks` chunk of the new sequence (or emptied at `Done`).
   isLibraryLoadingSignal.value = true;
 
-  StreamSubscription<LikedTracksEvent>? sub;
-  var isSequenceStart = true;
-  final isSearch = query?.trim().isNotEmpty ?? false;
-
-  void publishAccum() {
-    _likedFlushPending = false;
-    likedTracksSignal.value = List.of(_likedAccum);
-    if (!isSearch) likedTracksLoadedSignal.value = _likedAccum.length;
-  }
-
-  void scheduleFlush() {
-    if (_likedFlushTimer != null) return;
-    // Huge lists: throttle UI rebuilds (each publish re-renders the list).
-    final delay = _likedAccum.length > 1000
-        ? const Duration(milliseconds: 1000)
-        : const Duration(milliseconds: 250);
-    _likedFlushTimer = Timer(delay, () {
-      _likedFlushTimer = null;
-      if (sub != _likedSub || !_likedFlushPending) return;
-      publishAccum();
-    });
-  }
-
-  sub = ctx
-      .likedTracksStream(query: query)
-      .listen(
-        (event) {
-          if (sub != _likedSub) {
-            unawaited(sub?.cancel());
-            return;
-          }
-          switch (event) {
-            case LikedTracksEvent_Reset():
-              isSequenceStart = true;
-              _resetLikedAccum();
-            case LikedTracksEvent_Tracks(:final tracks):
-              for (final t in tracks) {
-                if (_likedAccumIds.add(t.id)) _likedAccum.add(t);
-              }
-              if (!isSearch) likedTracksLoadedSignal.value = _likedAccum.length;
-              if (isSequenceStart) {
-                // Fast first paint; later chunks are published throttled.
-                isSequenceStart = false;
-                publishAccum();
-              } else {
-                _likedFlushPending = true;
-                scheduleFlush();
-              }
-            case LikedTracksEvent_Done(:final total):
-              _cancelLikedFlushTimer();
-              publishAccum();
-              isLibraryLoadingSignal.value = false;
-              // Keep the previous denominator when the list is empty.
-              if (!isSearch && total > 0) {
-                likedTracksExpectedSignal.value = total;
-              }
-          }
-        },
-        onDone: () {
-          if (sub != _likedSub) return;
-          _cancelLikedFlushTimer();
-          if (_likedFlushPending) publishAccum();
-          isLibraryLoadingSignal.value = false;
-        },
-        onError: (_) {
-          if (sub != _likedSub) return;
-          _cancelLikedFlushTimer();
-          isLibraryLoadingSignal.value = false;
-        },
-      );
-  _likedSub = sub;
+  await loader.start(ctx, query);
 }
 
 /// Finds the DTO of a track that is already in the visible liked list, so an
 /// optimistic re-like can insert it immediately (removal only needs the id).
-SimpleTrackDto? findLikedDto(String baseId) {
-  for (final t in _likedAccum) {
-    if (t.id == baseId) return t;
-  }
-  return null;
-}
+SimpleTrackDto? findLikedDto(String baseId) => _likedLoader?.findById(baseId);
 
 /// Optimistic like/unlike for instant list feedback (mirrors the official
 /// client): mutates the visible list immediately; the Rust stream reconciles
@@ -351,10 +441,11 @@ bool applyLikeOptimistic({
   // would optimistically *insert* on an unlike toggle. [liked] overrides both
   // so a failed Rust toggle can restore the exact previous state.
   final effectiveLiked =
-      liked ?? ((track?.isLiked ?? false) || _likedAccumIds.contains(baseId));
+      liked ??
+      ((track?.isLiked ?? false) ||
+          (_likedLoader?.containsId(baseId) ?? false));
   if (effectiveLiked) {
-    _likedAccumIds.remove(baseId);
-    _likedAccum.removeWhere((t) => t.id == baseId);
+    _likedLoader?.removeById(baseId);
     likedTracksSignal.value = likedTracksSignal.value
         .where((t) => t.id != baseId)
         .toList();
@@ -377,7 +468,11 @@ bool applyLikeOptimistic({
     isDisliked: dto.isDisliked,
     isSpoofed: dto.isSpoofed,
   );
-  if (_likedAccumIds.add(baseId)) _likedAccum.insert(0, normalized);
+  // Lazily create the accumulator so an optimistic insert before the first
+  // stream run still lands in the same cache the stream later replaces.
+  (_likedLoader ??= _newLikedTracksLoader(
+    isSearch: false,
+  )).insertFront(normalized);
   // With an active search filter the Rust stream re-sends the filtered
   // sequence right after the toggle, so don't guess whether it matches here.
   if (librarySearchQuerySignal.value.isEmpty) {

@@ -4,6 +4,8 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/app_error.dart';
+import 'package:yayma/src/features/core/services/app_logger.dart';
+import 'package:yayma/src/features/core/services/optimistic.dart';
 import 'package:yayma/src/rust/api/rooms.dart';
 import 'package:yayma/src/rust_models.dart';
 
@@ -56,7 +58,13 @@ StreamSubscription<RoomEvent>? _roomsSub;
 /// Subscribes to the Rust room stream. Called once per session.
 Future<void> initRooms() async {
   await _roomsSub?.cancel();
-  _roomsSub = roomEventStream().listen(_onRoomEvent);
+  _roomsSub = roomEventStream().listen(
+    _onRoomEvent,
+    onError: (Object e, StackTrace st) {
+      appLog(AppLogLevel.error, 'room stream error: $e');
+      _resetRoom();
+    },
+  );
 }
 
 /// Leaves the room and drops its UI state. Used on logout too.
@@ -109,19 +117,17 @@ void _onRoomEvent(RoomEvent event) {
     case RoomEvent_Queue(:final queue):
       roomQueueSignal.value = queue;
     case RoomEvent_QueueRequest(:final request):
-      // Replayed after a host reconnect, so the same id can arrive twice.
-      roomQueueRequestsSignal.value = [
-        for (final pending in roomQueueRequestsSignal.value)
-          if (pending.id != request.id) pending,
+      roomQueueRequestsSignal.value = upsertRoomQueueRequest(
+        roomQueueRequestsSignal.value,
         request,
-      ];
+      );
     case RoomEvent_QueueResolved(:final accepted):
       // Nothing else shows the verdict: a listener whose edit was refused (or
       // could not be applied) would just see the queue stay as it was.
       if (!accepted) showAppWarning('Изменение очереди не применилось');
     case RoomEvent_Closed(:final reason):
       _resetRoom();
-      if (reason.isNotEmpty) showAppWarning(reason);
+      if (reason.isNotEmpty) showAppWarning(_truncateReason(reason));
   }
 }
 
@@ -136,20 +142,51 @@ void _resetRoom() {
   roomQueueRequestsSignal.value = const [];
 }
 
+/// Inserts [request] into [pending], replacing any entry with the same id
+/// (replays after a host reconnect can deliver the same id twice).
+List<RoomQueueRequestDto> upsertRoomQueueRequest(
+  List<RoomQueueRequestDto> pending,
+  RoomQueueRequestDto request,
+) => [
+  for (final p in pending)
+    if (p.id != request.id) p,
+  request,
+];
+
+String _truncateReason(String reason) =>
+    reason.length <= 200 ? reason : '${reason.substring(0, 200)}…';
+
 /// Host-only: listeners' queue edits apply without approval.
 Future<void> setRoomOpenEdit(bool open) async {
   final queue = roomQueueSignal.value;
-  // Reflect the switch at once; the host republishes within a tick.
-  if (queue != null) {
-    roomQueueSignal.value = RoomQueueDto(
-      items: queue.items,
-      index: queue.index,
-      start: queue.start,
-      total: queue.total,
-      openEdit: open,
-    );
+  if (queue == null) {
+    try {
+      await roomSetOpenEdit(open: open);
+    } on Object catch (e) {
+      showAppError(_roomError(e));
+    }
+    return;
   }
-  await roomSetOpenEdit(open: open);
+  // Reflect the switch at once; the host republishes within a tick. Restored
+  // if the call fails, so the switch never shows a state Rust rejected.
+  try {
+    await optimisticSignal(
+      roomQueueSignal,
+      RoomQueueDto(
+        items: queue.items,
+        index: queue.index,
+        start: queue.start,
+        total: queue.total,
+        openEdit: open,
+      ),
+      () async {
+        await roomSetOpenEdit(open: open);
+        return true;
+      },
+    );
+  } on Object catch (e) {
+    showAppError(_roomError(e));
+  }
 }
 
 Future<void> addTrackIdToRoomQueue(String trackId) async {
@@ -185,12 +222,22 @@ Future<void> moveTrackInRoomQueue(String trackId, int to) async {
 Future<void> resolveRoomQueueRequest(BigInt id, bool accept) async {
   final ctx = appContextSignal.value;
   if (ctx == null) return;
-  // Drop it locally first so the card disappears on tap.
-  roomQueueRequestsSignal.value = [
-    for (final request in roomQueueRequestsSignal.value)
-      if (request.id != id) request,
-  ];
-  await ctx.roomResolveQueue(id: id, accept: accept);
+  // Drop it locally first so the card disappears on tap; restored on failure.
+  try {
+    await optimisticSignal(
+      roomQueueRequestsSignal,
+      [
+        for (final request in roomQueueRequestsSignal.value)
+          if (request.id != id) request,
+      ],
+      () async {
+        await ctx.roomResolveQueue(id: id, accept: accept);
+        return true;
+      },
+    );
+  } on Object catch (e) {
+    showAppError(_roomError(e));
+  }
 }
 
 /// Joins (empty [code] creates) a room and returns the share code.

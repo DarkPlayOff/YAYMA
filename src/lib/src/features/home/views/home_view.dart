@@ -3,11 +3,11 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/play_pause_button.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 import 'package:yayma/src/features/home/views/home_cover_widget.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/library/views/track_context_actions.dart';
@@ -359,9 +359,185 @@ class _HomeMainControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SignalBuilder(
-      builder: (context) => isNarrow
-          ? _buildNarrowControls(context)
-          : _buildWideControls(context),
+      builder: (context) {
+        // No subscriptions while the tab is hidden; fresh values are picked up
+        // by the single rebuild when the tab opens.
+        final trackId = visibleSignal(context, trackMetadataSignal).id;
+        final isPlaying = visibleSignal(context, isPlayingSignal);
+        final isLiked = visibleSignal(context, isLikedSignal);
+        final isDisliked = visibleSignal(context, isDislikedSignal);
+        final isShuffled = visibleSignal(context, isShuffledSignal);
+        final accentColor = visibleSignal<Color>(context, accentColorSignal);
+        final scheme = Theme.of(context).colorScheme;
+        final onSurface = scheme.onSurface;
+        final onSurfaceVariant = scheme.onSurfaceVariant;
+        final (repeatIcon, repeatColor) = _repeatGlyph(
+          visibleSignal(context, repeatModeSignal),
+          accentColor,
+          onSurfaceVariant,
+        );
+        // The rotor session owns the wave queue: shuffle/repeat are disabled.
+        final isWaveActive = visibleSignal(context, isWaveActiveSignal);
+        final waveDisabledColor = onSurfaceVariant.withValues(alpha: 0.38);
+
+        // Shared buttons for both layouts; only sizes/spacing differ.
+        Widget lyricsButton(double size) => IconButton(
+          icon: Icon(
+            Icons.lyrics_rounded,
+            size: size,
+            color: showLyrics ? accentColor : onSurfaceVariant,
+          ),
+          onPressed: () => showLyricsSignal.value = !showLyricsSignal.value,
+        );
+        Widget shuffleButton(double size) => IconButton(
+          icon: Icon(
+            Icons.shuffle,
+            size: size,
+            color: isWaveActive
+                ? waveDisabledColor
+                : isShuffled
+                ? accentColor
+                : onSurfaceVariant,
+          ),
+          onPressed: isWaveActive
+              ? null
+              : () => unawaited(PlaybackController.toggleShuffle()),
+        );
+        Widget dislikeButton(double size) => IconButton(
+          icon: Icon(
+            isDisliked ? Icons.heart_broken : Icons.heart_broken_outlined,
+            size: size,
+            color: isDisliked ? Colors.blueGrey : onSurfaceVariant,
+          ),
+          onPressed: () => trackId != null
+              ? unawaited(PlaybackController.toggleDislike(trackId: trackId))
+              : null,
+        );
+        Widget repeatButton(double size) => IconButton(
+          icon: Icon(
+            repeatIcon,
+            size: size,
+            color: isWaveActive ? waveDisabledColor : repeatColor,
+          ),
+          onPressed: isWaveActive
+              ? null
+              : () => unawaited(PlaybackController.toggleRepeat()),
+        );
+        Widget queueButton(double size) => IconButton(
+          icon: Icon(
+            Icons.queue_music_rounded,
+            size: size,
+            color: onSurfaceVariant,
+          ),
+          onPressed: () => unawaited(showQueuePanel(context)),
+        );
+        Widget prevButton(double size) => IconButton(
+          icon: Icon(Icons.skip_previous_rounded, size: size, color: onSurface),
+          onPressed: () => unawaited(PlaybackController.prev()),
+        );
+        Widget nextButton(double size) => IconButton(
+          icon: Icon(Icons.skip_next_rounded, size: size, color: onSurface),
+          onPressed: () => unawaited(PlaybackController.next()),
+        );
+        Widget likeButton(double size) => AnimatedLikeButton(
+          isLiked: isLiked,
+          size: size,
+          onTap: trackId != null
+              ? () => unawaited(toggleLikeAction(trackId: trackId))
+              : null,
+        );
+        final playPauseButton = PlayPauseButton(
+          isPlaying: isPlaying,
+          size: isNarrow ? 84 : (small ? 56 : 72),
+          iconSize: isNarrow ? 46 : (small ? 32 : 40),
+          color: accentColor,
+          onPressed: () => unawaited(PlaybackController.togglePlay()),
+        );
+
+        if (isNarrow) {
+          return Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  dislikeButton(24),
+                  prevButton(42),
+                  playPauseButton,
+                  nextButton(42),
+                  SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: Center(child: likeButton(26)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(children: [lyricsButton(24), shuffleButton(24)]),
+                  Row(
+                    children: [
+                      repeatButton(24),
+                      queueButton(24),
+                      const SizedBox(
+                        width: 48,
+                        child: Center(
+                          child: CommonQualitySelector(iconSize: 24),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          );
+        }
+
+        final secondarySize = small ? 20.0 : 24.0;
+        final gap = SizedBox(width: small ? 8 : 12);
+        return Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                lyricsButton(secondarySize),
+                gap,
+                shuffleButton(secondarySize),
+                gap,
+                dislikeButton(secondarySize),
+                SizedBox(width: small ? 12 : 20),
+                prevButton(small ? 32 : 42),
+                SizedBox(width: small ? 16 : 24),
+                playPauseButton,
+                SizedBox(width: small ? 16 : 24),
+                nextButton(small ? 32 : 42),
+                SizedBox(width: small ? 12 : 20),
+                likeButton(small ? 22 : 26),
+                gap,
+                repeatButton(secondarySize),
+                gap,
+                queueButton(secondarySize),
+              ],
+            ),
+            SizedBox(height: small ? 20 : 32),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                CommonVolumeButton(size: 24, color: onSurfaceVariant),
+                const SizedBox(width: 12),
+                CommonVolumeSlider(
+                  width: small ? 180 : 240,
+                  activeColor: accentColor,
+                ),
+                const SizedBox(width: 8),
+                // Sound settings (quality + output device) before the volume.
+                const CommonQualitySelector(),
+              ],
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -376,279 +552,5 @@ class _HomeMainControls extends StatelessWidget {
       RepeatModeDto.single => (Icons.repeat_one, accent),
       _ => (Icons.repeat, muted),
     };
-  }
-
-  Widget _buildNarrowControls(BuildContext context) {
-    // No subscriptions while the tab is hidden; fresh values are picked up by
-    // the single rebuild when the tab opens.
-    final trackId = visibleSignal(context, trackMetadataSignal).id;
-    final isPlaying = visibleSignal(context, isPlayingSignal);
-    final isLiked = visibleSignal(context, isLikedSignal);
-    final isDisliked = visibleSignal(context, isDislikedSignal);
-    final isShuffled = visibleSignal(context, isShuffledSignal);
-    final accentColor = visibleSignal<Color>(context, accentColorSignal);
-    final scheme = Theme.of(context).colorScheme;
-    final onSurface = scheme.onSurface;
-    final onSurfaceVariant = scheme.onSurfaceVariant;
-    final (repeatIcon, repeatColor) = _repeatGlyph(
-      visibleSignal(context, repeatModeSignal),
-      accentColor,
-      onSurfaceVariant,
-    );
-    // The rotor session owns the wave queue: shuffle/repeat are disabled.
-    final isWaveActive = visibleSignal(context, isWaveActiveSignal);
-
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            IconButton(
-              icon: Icon(
-                isDisliked ? Icons.heart_broken : Icons.heart_broken_outlined,
-                size: 24,
-                color: isDisliked ? Colors.blueGrey : onSurfaceVariant,
-              ),
-              onPressed: () => trackId != null
-                  ? unawaited(
-                      PlaybackController.toggleDislike(trackId: trackId),
-                    )
-                  : null,
-            ),
-            IconButton(
-              icon: Icon(
-                Icons.skip_previous_rounded,
-                size: 42,
-                color: onSurface,
-              ),
-              onPressed: () => unawaited(PlaybackController.prev()),
-            ),
-            PlayPauseButton(
-              isPlaying: isPlaying,
-              size: 84,
-              iconSize: 46,
-              color: accentColor,
-              onPressed: () => unawaited(PlaybackController.togglePlay()),
-            ),
-            IconButton(
-              icon: Icon(Icons.skip_next_rounded, size: 42, color: onSurface),
-              onPressed: () => unawaited(PlaybackController.next()),
-            ),
-            SizedBox(
-              width: 48,
-              height: 48,
-              child: Center(
-                child: AnimatedLikeButton(
-                  isLiked: isLiked,
-                  size: 26,
-                  onTap: trackId != null
-                      ? () => unawaited(toggleLikeAction(trackId: trackId))
-                      : null,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              children: [
-                IconButton(
-                  icon: Icon(
-                    Icons.lyrics_rounded,
-                    size: 24,
-                    color: showLyrics ? accentColor : onSurfaceVariant,
-                  ),
-                  onPressed: () =>
-                      showLyricsSignal.value = !showLyricsSignal.value,
-                ),
-                IconButton(
-                  icon: Icon(
-                    Icons.shuffle,
-                    size: 24,
-                    color: isWaveActive
-                        ? onSurfaceVariant.withValues(alpha: 0.38)
-                        : isShuffled
-                        ? accentColor
-                        : onSurfaceVariant,
-                  ),
-                  onPressed: isWaveActive
-                      ? null
-                      : () => unawaited(PlaybackController.toggleShuffle()),
-                ),
-              ],
-            ),
-            Row(
-              children: [
-                IconButton(
-                  icon: Icon(
-                    repeatIcon,
-                    size: 24,
-                    color: isWaveActive
-                        ? onSurfaceVariant.withValues(alpha: 0.38)
-                        : repeatColor,
-                  ),
-                  onPressed: isWaveActive
-                      ? null
-                      : () => unawaited(PlaybackController.toggleRepeat()),
-                ),
-                IconButton(
-                  icon: Icon(
-                    Icons.queue_music_rounded,
-                    size: 24,
-                    color: onSurfaceVariant,
-                  ),
-                  onPressed: () => unawaited(showQueuePanel(context)),
-                ),
-                const SizedBox(
-                  width: 48,
-                  child: Center(child: CommonQualitySelector(iconSize: 24)),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildWideControls(BuildContext context) {
-    // No subscriptions while the tab is hidden; fresh values are picked up by
-    // the single rebuild when the tab opens.
-    final trackId = visibleSignal(context, trackMetadataSignal).id;
-    final isPlaying = visibleSignal(context, isPlayingSignal);
-    final isLiked = visibleSignal(context, isLikedSignal);
-    final isDisliked = visibleSignal(context, isDislikedSignal);
-    final isShuffled = visibleSignal(context, isShuffledSignal);
-    final accentColor = visibleSignal<Color>(context, accentColorSignal);
-    final scheme = Theme.of(context).colorScheme;
-    final onSurface = scheme.onSurface;
-    final onSurfaceVariant = scheme.onSurfaceVariant;
-    final (repeatIcon, repeatColor) = _repeatGlyph(
-      visibleSignal(context, repeatModeSignal),
-      accentColor,
-      onSurfaceVariant,
-    );
-    // The rotor session owns the wave queue: shuffle/repeat are disabled.
-    final isWaveActive = visibleSignal(context, isWaveActiveSignal);
-
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            IconButton(
-              icon: Icon(
-                Icons.lyrics_rounded,
-                size: small ? 20 : 24,
-                color: showLyrics ? accentColor : onSurfaceVariant,
-              ),
-              onPressed: () => showLyricsSignal.value = !showLyricsSignal.value,
-            ),
-            SizedBox(width: small ? 8 : 12),
-            IconButton(
-              icon: Icon(
-                Icons.shuffle,
-                size: small ? 20 : 24,
-                color: isWaveActive
-                    ? onSurfaceVariant.withValues(alpha: 0.38)
-                    : isShuffled
-                    ? accentColor
-                    : onSurfaceVariant,
-              ),
-              onPressed: isWaveActive
-                  ? null
-                  : () => unawaited(PlaybackController.toggleShuffle()),
-            ),
-            SizedBox(width: small ? 8 : 12),
-            IconButton(
-              icon: Icon(
-                isDisliked ? Icons.heart_broken : Icons.heart_broken_outlined,
-                size: small ? 20 : 24,
-                color: isDisliked ? Colors.blueGrey : onSurfaceVariant,
-              ),
-              onPressed: () => trackId != null
-                  ? unawaited(
-                      PlaybackController.toggleDislike(trackId: trackId),
-                    )
-                  : null,
-            ),
-            SizedBox(width: small ? 12 : 20),
-            IconButton(
-              icon: Icon(
-                Icons.skip_previous_rounded,
-                size: small ? 32 : 42,
-                color: onSurface,
-              ),
-              onPressed: () => unawaited(PlaybackController.prev()),
-            ),
-            SizedBox(width: small ? 16 : 24),
-            PlayPauseButton(
-              isPlaying: isPlaying,
-              size: small ? 56 : 72,
-              iconSize: small ? 32 : 40,
-              color: accentColor,
-              onPressed: () => unawaited(PlaybackController.togglePlay()),
-            ),
-            SizedBox(width: small ? 16 : 24),
-            IconButton(
-              icon: Icon(
-                Icons.skip_next_rounded,
-                size: small ? 32 : 42,
-                color: onSurface,
-              ),
-              onPressed: () => unawaited(PlaybackController.next()),
-            ),
-            SizedBox(width: small ? 12 : 20),
-            AnimatedLikeButton(
-              isLiked: isLiked,
-              size: small ? 22 : 26,
-              onTap: trackId != null
-                  ? () => unawaited(toggleLikeAction(trackId: trackId))
-                  : null,
-            ),
-            SizedBox(width: small ? 8 : 12),
-            IconButton(
-              icon: Icon(
-                repeatIcon,
-                size: small ? 20 : 24,
-                color: isWaveActive
-                    ? onSurfaceVariant.withValues(alpha: 0.38)
-                    : repeatColor,
-              ),
-              onPressed: isWaveActive
-                  ? null
-                  : () => unawaited(PlaybackController.toggleRepeat()),
-            ),
-            SizedBox(width: small ? 8 : 12),
-            IconButton(
-              icon: Icon(
-                Icons.queue_music_rounded,
-                size: small ? 20 : 24,
-                color: onSurfaceVariant,
-              ),
-              onPressed: () => unawaited(showQueuePanel(context)),
-            ),
-          ],
-        ),
-        SizedBox(height: small ? 20 : 32),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            CommonVolumeButton(size: 24, color: onSurfaceVariant),
-            const SizedBox(width: 12),
-            CommonVolumeSlider(
-              width: small ? 180 : 240,
-              activeColor: accentColor,
-            ),
-            const SizedBox(width: 8),
-            // Sound settings (quality + output device) before the volume.
-            const CommonQualitySelector(),
-          ],
-        ),
-      ],
-    );
   }
 }

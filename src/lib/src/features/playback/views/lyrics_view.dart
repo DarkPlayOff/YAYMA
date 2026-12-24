@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 import 'package:yayma/src/features/playback/providers/lyrics_provider.dart';
 
 class LyricsReaderDialog extends StatefulWidget {

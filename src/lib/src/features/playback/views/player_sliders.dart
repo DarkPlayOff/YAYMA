@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart'
-    show formatDuration;
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart'
+    show formatDuration;
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 
 int _lastAudibleVolume = 100;

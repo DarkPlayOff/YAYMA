@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yayma/src/features/core/views/widgets/app_context_menu.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/library/views/track_tile.dart';
 
@@ -11,6 +12,50 @@ import 'package:yayma/src/features/library/views/track_tile.dart';
 /// the popup, and only the second attempt worked. Submenus ("Скачать") open on
 /// hover, which needs focus — so the popup must live outside the row's focus
 /// subtree, not be merely unfocusable.
+///
+/// The hover/scroll cases below use a real [AppContextMenu] in the segmented
+/// list, not `CommonTrackTile`: the tile's menu is a modal sheet today (its
+/// "Скачать" opens a nested sheet on tap, and its barrier blocks list
+/// scrolling), so hover-to-open and scroll-to-close are AppContextMenu popup
+/// semantics. The tile sheet itself is covered by the rebuild case.
+Widget _contextMenuList(int itemCount) {
+  return CustomScrollView(
+    slivers: [
+      SliverM3ESegmentedList(
+        itemCount: itemCount,
+        padding: EdgeInsets.zero,
+        itemBuilder: (context, i) => AppContextMenu<String>(
+          items: [
+            const AppContextMenuItem(value: 'about', label: 'О треке'),
+            AppContextMenuItem(
+              label: 'Скачать',
+              subItems: () => const [
+                AppContextMenuItem(
+                  value: 'download_cache',
+                  label: 'В кэш приложения',
+                ),
+                AppContextMenuItem(
+                  value: 'download_files',
+                  label: 'В отдельный файл',
+                ),
+              ],
+            ),
+          ],
+          onSelected: (_) {},
+          child: SizedBox(
+            height: 56,
+            child: Row(
+              children: [
+                Expanded(child: Text('Test track $i')),
+                const Icon(Icons.more_horiz_rounded),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+}
 void main() {
   setUp(() {
     trackPlaylistMembershipSignal.value = {};
@@ -24,25 +69,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: CustomScrollView(
-            slivers: [
-              SliverM3ESegmentedList(
-                itemCount: 20,
-                padding: EdgeInsets.zero,
-                itemBuilder: (context, i) => CommonTrackTile(
-                  trackId: '$i',
-                  title: 'Test track $i',
-                  artists: const [],
-                  trailing: const Text('3:45'),
-                  onTap: () {},
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+      MaterialApp(home: Scaffold(body: _contextMenuList(20))),
     );
     await tester.pumpAndSettle();
 
@@ -145,25 +172,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: CustomScrollView(
-            slivers: [
-              SliverM3ESegmentedList(
-                itemCount: 40,
-                padding: EdgeInsets.zero,
-                itemBuilder: (context, i) => CommonTrackTile(
-                  trackId: '$i',
-                  title: 'Test track $i',
-                  artists: const [],
-                  trailing: const Text('3:45'),
-                  onTap: () {},
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+      MaterialApp(home: Scaffold(body: _contextMenuList(40))),
     );
     await tester.pumpAndSettle();
 

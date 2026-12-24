@@ -8,8 +8,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/app_logger.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 import 'package:yayma/src/features/settings/services/update_service.dart';
 
 class UpdateDialog extends StatefulWidget {

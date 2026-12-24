@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 import 'package:yayma/src/rust_models.dart';
 
 class TrackDetailsDialog extends StatefulWidget {

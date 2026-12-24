@@ -9,10 +9,10 @@ import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/app_error.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/download_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/library/views/track_tile.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
@@ -180,94 +180,12 @@ class _AlbumViewState extends State<AlbumView> {
                 );
                 final isAndroid = Platform.isAndroid;
 
-                final albumActions = [
-                  M3EButton.icon(
-                    onPressed: () =>
-                        unawaited(_toggleAlbumLike(albumData, isLiked)),
-                    icon: Icon(
-                      isLiked
-                          ? Icons.favorite_rounded
-                          : Icons.favorite_border_rounded,
-                    ),
-                    label: isAndroid
-                        ? const SizedBox.shrink()
-                        : Text(isLiked ? 'В любимых' : 'В любимые'),
-                    style: isLiked
-                        ? M3EButtonStyle.filled
-                        : M3EButtonStyle.outlined,
-                    size: M3EButtonSize.md,
-                    decoration: isLiked
-                        ? null
-                        : M3EButtonDecoration.styleFrom(
-                            backgroundColor: cs.onSurface.withValues(
-                              alpha: 0.1,
-                            ),
-                            foregroundColor: cs.onSurface,
-                          ),
-                  ),
-                  M3EButton.icon(
-                    onPressed: () => unawaited(_copyAlbumLink(albumData)),
-                    icon: const Icon(Icons.link_rounded),
-                    label: isAndroid
-                        ? const SizedBox.shrink()
-                        : const Text('Ссылка'),
-                    style: M3EButtonStyle.outlined,
-                    size: M3EButtonSize.md,
-                    decoration: M3EButtonDecoration.styleFrom(
-                      backgroundColor: cs.onSurface.withValues(alpha: 0.1),
-                      foregroundColor: cs.onSurface,
-                    ),
-                  ),
-                  DownloadTargetMenu(
-                    compact: isAndroid,
-                    isLoading: isDownloading,
-                    onSelected: (mode) =>
-                        unawaited(_downloadAlbum(albumData, mode)),
-                  ),
-                ];
-                final androidAlbumActions = [
-                  IconButton(
-                    onPressed: () =>
-                        unawaited(_toggleAlbumLike(albumData, isLiked)),
-                    icon: Icon(
-                      isLiked
-                          ? Icons.favorite_rounded
-                          : Icons.favorite_border_rounded,
-                      semanticLabel: isLiked ? 'В любимых' : 'В любимые',
-                    ),
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size(64, 56),
-                      iconSize: 26,
-                      backgroundColor: isLiked
-                          ? cs.primary
-                          : cs.onSurface.withValues(alpha: 0.1),
-                      foregroundColor: isLiked ? cs.onPrimary : cs.onSurface,
-                      side: isLiked
-                          ? null
-                          : BorderSide(color: cs.outlineVariant),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => unawaited(_copyAlbumLink(albumData)),
-                    icon: const Icon(
-                      Icons.link_rounded,
-                      semanticLabel: 'Ссылка',
-                    ),
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size(64, 56),
-                      iconSize: 26,
-                      backgroundColor: cs.onSurface.withValues(alpha: 0.1),
-                      foregroundColor: cs.onSurface,
-                      side: BorderSide(color: cs.outlineVariant),
-                    ),
-                  ),
-                  DownloadTargetMenu(
-                    compact: true,
-                    isLoading: isDownloading,
-                    onSelected: (mode) =>
-                        unawaited(_downloadAlbum(albumData, mode)),
-                  ),
-                ];
+                final downloadAction = DownloadTargetMenu(
+                  compact: isAndroid,
+                  isLoading: isDownloading,
+                  onSelected: (mode) =>
+                      unawaited(_downloadAlbum(albumData, mode)),
+                );
 
                 return CommonDetailSliverLayout(
                   onRefresh: _handleRefresh,
@@ -281,28 +199,113 @@ class _AlbumViewState extends State<AlbumView> {
                         ? [
                             Row(
                               children: [
-                                for (
-                                  var i = 0;
-                                  i < androidAlbumActions.length;
-                                  i++
-                                )
-                                  Expanded(
-                                    child: Padding(
-                                      padding: EdgeInsets.only(
-                                        right:
-                                            i == androidAlbumActions.length - 1
-                                            ? 0
-                                            : 6,
-                                      ),
-                                      child: Center(
-                                        child: androidAlbumActions[i],
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: Center(
+                                      child: IconButton(
+                                        onPressed: () => unawaited(
+                                          _toggleAlbumLike(albumData, isLiked),
+                                        ),
+                                        icon: Icon(
+                                          isLiked
+                                              ? Icons.favorite_rounded
+                                              : Icons.favorite_border_rounded,
+                                          semanticLabel: isLiked
+                                              ? 'В любимых'
+                                              : 'В любимые',
+                                        ),
+                                        style: IconButton.styleFrom(
+                                          minimumSize: const Size(64, 56),
+                                          iconSize: 26,
+                                          backgroundColor: isLiked
+                                              ? cs.primary
+                                              : cs.onSurface.withValues(
+                                                  alpha: 0.1,
+                                                ),
+                                          foregroundColor: isLiked
+                                              ? cs.onPrimary
+                                              : cs.onSurface,
+                                          side: isLiked
+                                              ? null
+                                              : BorderSide(
+                                                  color: cs.outlineVariant,
+                                                ),
+                                        ),
                                       ),
                                     ),
                                   ),
+                                ),
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: Center(
+                                      child: IconButton(
+                                        onPressed: () => unawaited(
+                                          _copyAlbumLink(albumData),
+                                        ),
+                                        icon: const Icon(
+                                          Icons.link_rounded,
+                                          semanticLabel: 'Ссылка',
+                                        ),
+                                        style: IconButton.styleFrom(
+                                          minimumSize: const Size(64, 56),
+                                          iconSize: 26,
+                                          backgroundColor: cs.onSurface
+                                              .withValues(alpha: 0.1),
+                                          foregroundColor: cs.onSurface,
+                                          side: BorderSide(
+                                            color: cs.outlineVariant,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Expanded(child: Center(child: downloadAction)),
                               ],
                             ),
                           ]
-                        : albumActions,
+                        : [
+                            M3EButton.icon(
+                              onPressed: () => unawaited(
+                                _toggleAlbumLike(albumData, isLiked),
+                              ),
+                              icon: Icon(
+                                isLiked
+                                    ? Icons.favorite_rounded
+                                    : Icons.favorite_border_rounded,
+                              ),
+                              label: Text(isLiked ? 'В любимых' : 'В любимые'),
+                              style: isLiked
+                                  ? M3EButtonStyle.filled
+                                  : M3EButtonStyle.outlined,
+                              size: M3EButtonSize.md,
+                              decoration: isLiked
+                                  ? null
+                                  : M3EButtonDecoration.styleFrom(
+                                      backgroundColor: cs.onSurface.withValues(
+                                        alpha: 0.1,
+                                      ),
+                                      foregroundColor: cs.onSurface,
+                                    ),
+                            ),
+                            M3EButton.icon(
+                              onPressed: () =>
+                                  unawaited(_copyAlbumLink(albumData)),
+                              icon: const Icon(Icons.link_rounded),
+                              label: const Text('Ссылка'),
+                              style: M3EButtonStyle.outlined,
+                              size: M3EButtonSize.md,
+                              decoration: M3EButtonDecoration.styleFrom(
+                                backgroundColor: cs.onSurface.withValues(
+                                  alpha: 0.1,
+                                ),
+                                foregroundColor: cs.onSurface,
+                              ),
+                            ),
+                            downloadAction,
+                          ],
                   ),
                   slivers: [
                     SliverM3ESegmentedList(

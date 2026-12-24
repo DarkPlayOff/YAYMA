@@ -11,8 +11,8 @@ import 'package:yayma/src/features/core/theme/app_theme.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_context_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 import 'package:yayma/src/features/playback/theme/cover_palette.dart';
 import 'package:yayma/src/rust_models.dart';
 
@@ -276,30 +276,30 @@ Future<void> showTrackSubActionSheet<T>(
 
     final content = SafeArea(
       top: false,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: ValueListenableBuilder<int>(
-          valueListenable: rebuildOn ?? _dummyRebuildVersions,
-          builder: (sheetContext, _, _) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                header,
-                // The item closes the sheet itself (Navigator.pop in
-                // _SheetActionTile), so a second pop is NOT needed here —
-                // otherwise the router stack breaks.
-                ...actionsBuilder().map(
-                  (action) => _SheetActionTile(
-                    action,
-                    onSelected,
-                    subSheetRebuildOn: rebuildOn,
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
+      child: ValueListenableBuilder<int>(
+        valueListenable: rebuildOn ?? _dummyRebuildVersions,
+        builder: (sheetContext, _, _) {
+          final actions = actionsBuilder();
+          // Lazy tiles (e.g. long playlist lists) instead of a Column that
+          // built every row; shrinkWrap sizes the sheet to its content and
+          // the list is the only scroller (no parent scrollable here).
+          return ListView.builder(
+            shrinkWrap: true,
+            padding: const EdgeInsets.only(bottom: 8),
+            itemCount: actions.length + 1,
+            itemBuilder: (context, index) {
+              if (index == 0) return header;
+              // The item closes the sheet itself (Navigator.pop in
+              // _SheetActionTile), so a second pop is NOT needed here —
+              // otherwise the router stack breaks.
+              return _SheetActionTile(
+                actions[index - 1],
+                onSelected,
+                subSheetRebuildOn: rebuildOn,
+              );
+            },
+          );
+        },
       ),
     );
     return content;

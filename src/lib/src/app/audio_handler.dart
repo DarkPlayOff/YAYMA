@@ -30,7 +30,7 @@ class YaymaAudioHandler extends BaseAudioHandler {
       // Use local if available, fallback to network immediately if not
       final artUri =
           localCoverUriSignal().value ??
-          (meta.coverUrl != null ? Uri.parse(meta.coverUrl!) : null);
+          (meta.coverUrl != null ? Uri.tryParse(meta.coverUrl!) : null);
 
       // Duration comes from the track itself: the progress snapshot still
       // belongs to the previous track for a moment after a switch.
@@ -150,7 +150,7 @@ class YaymaAudioHandler extends BaseAudioHandler {
   Future<void> pause() => PlaybackController.pause();
 
   @override
-  Future<void> stop() => PlaybackController.stop();
+  Future<void> stop() => PlaybackController.stop(force: true);
 
   @override
   Future<void> skipToNext() => PlaybackController.next();

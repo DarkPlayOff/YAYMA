@@ -97,7 +97,7 @@ class MiniPlayPauseButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return SignalBuilder(
       builder: (context) {
-        final isPlaying = isPlayingSignal();
+        final isPlaying = stablePlayingSignal();
         final showBuffering = showBufferingIndicatorSignal.value;
         return PlayPauseButton(
           isPlaying: isPlaying,

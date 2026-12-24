@@ -56,7 +56,7 @@ class AppInit {
         closeToTraySignal.value = settings.closeToTray;
         customTitlebarSignal.value = settings.customTitlebar;
         vibeVisibleSignal.value = settings.vibeAnimationEnabled;
-        vibeRenderScaleSignal.value = settings.vibeRenderScale;
+        setVibeRenderScale(settings.vibeRenderScale);
         vibeStyleSignal.value = settings.vibeStyle;
         crossfadeEnabledSignal.value = settings.crossfadeEnabled;
         aiContentReductionSignal.value = settings.aiContentReduction;
@@ -219,7 +219,7 @@ class AppInit {
       }
     }
 
-    await step(PlaybackController.stop);
+    await step(() => PlaybackController.stop(force: true));
     await step(disposePlayback);
     await step(disposeRooms);
     await step(disposeLibrary);

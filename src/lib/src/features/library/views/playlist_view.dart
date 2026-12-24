@@ -9,13 +9,14 @@ import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/app_error.dart';
+import 'package:yayma/src/features/core/services/debouncer.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_context_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/download_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/library/views/track_context_sheet.dart';
 import 'package:yayma/src/features/library/views/track_tile.dart';
@@ -33,12 +34,17 @@ class PlaylistView extends StatefulWidget {
 }
 
 class _PlaylistViewState extends State<PlaylistView> {
+  static const _searchDebounceDelay = Duration(milliseconds: 300);
   late final FutureSignal<PlaylistDetailsDto?> _playlistAsync;
   // Signal to store metadata (title), so it doesn't disappear during search
   final FlutterSignal<PlaylistDetailsDto?> _playlistMetadata =
       signal<PlaylistDetailsDto?>(null);
   final FlutterSignal<String> _searchQuery = signal('');
   final _searchController = TextEditingController();
+  final Debouncer _searchDebouncer = Debouncer();
+  // Monotonic fetch sequence: only the latest fetch may publish metadata;
+  // FutureSignal itself drops stale results via its _currentFuture check.
+  var _fetchSeq = 0;
   EffectCleanup? _refreshSub;
   var _lastRefreshSeen = 0;
 
@@ -56,26 +62,29 @@ class _PlaylistViewState extends State<PlaylistView> {
       final ctx = appContextSignal.value;
       if (ctx == null) return null;
 
+      final seq = ++_fetchSeq;
       final query = _searchQuery.value;
-      if (query.isNotEmpty) {
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-      }
 
       final result = await ctx.getPlaylistDetails(
         kind: k,
         query: query.isEmpty ? null : query,
       );
 
-      // Store metadata for the unfiltered view.
-      if (query.isEmpty) {
+      // Store metadata for the unfiltered view, but only from the latest
+      // fetch: a slow earlier one must not overwrite a newer result.
+      if (seq == _fetchSeq && query.isEmpty) {
         _playlistMetadata.value = result;
       }
 
       return result;
     });
 
+    // Debounce before publishing (search_provider pattern): the fetch only
+    // reruns once typing pauses, not once per keystroke.
     _searchController.addListener(() {
-      _searchQuery.value = _searchController.text;
+      _searchDebouncer.run(() {
+        _searchQuery.value = _searchController.text;
+      }, _searchDebounceDelay);
     });
 
     _lastRefreshSeen = refreshRequestSignal.peek();
@@ -93,6 +102,7 @@ class _PlaylistViewState extends State<PlaylistView> {
   @override
   void dispose() {
     _refreshSub?.call();
+    _searchDebouncer.dispose();
     _searchController.dispose();
     super.dispose();
   }

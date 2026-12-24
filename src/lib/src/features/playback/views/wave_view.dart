@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/playback/providers/wave_provider.dart';
 import 'package:yayma/src/rust_models.dart';
@@ -584,7 +584,13 @@ class _AllStationsSheetState extends State<_AllStationsSheet> {
                 _buildHeader(context),
                 _buildSearchField(context),
                 Expanded(
-                  child: _buildStationList(context, cats, currentSeeds, query),
+                  child: _buildStationList(
+                    context,
+                    cats,
+                    currentSeeds,
+                    query,
+                    stationsFuture.hasError ? stationsFuture.error : null,
+                  ),
                 ),
               ],
             ),
@@ -673,7 +679,36 @@ class _AllStationsSheetState extends State<_AllStationsSheet> {
     List<StationCategoryDto> cats,
     List<String> currentSeeds,
     String query,
+    Object? error,
   ) {
+    if (error != null && cats.isEmpty) {
+      return CommonErrorWidget(
+        error: error,
+        onRetry: () => unawaited(WaveController.refresh()),
+      );
+    }
+    if (cats.isEmpty && query.isEmpty) {
+      // Fetch succeeded with zero stations (or the provider collapsed a
+      // failure to []): say so honestly instead of an empty sheet, and
+      // offer the same refresh either way.
+      final cs = Theme.of(context).colorScheme;
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Станции не найдены',
+              style: TextStyle(color: cs.onSurfaceVariant),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.tonal(
+              onPressed: () => unawaited(WaveController.refresh()),
+              child: const Text('Повторить'),
+            ),
+          ],
+        ),
+      );
+    }
     if (cats.isEmpty && query.isNotEmpty) {
       return Center(
         child: Text(

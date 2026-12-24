@@ -6,11 +6,11 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/hover_scale.dart';
 import 'package:yayma/src/features/core/views/widgets/play_pause_button.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/library/views/track_context_actions.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
@@ -291,7 +291,7 @@ class _PlayerControls extends StatelessWidget {
     return SignalBuilder(
       builder: (context) {
         final trackId = trackMetadataSignal().id;
-        final isPlaying = isPlayingSignal();
+        final isPlaying = stablePlayingSignal();
         final isLiked = isLikedSignal();
         final isDisliked = isDislikedSignal();
         final isShuffled = isShuffledSignal();

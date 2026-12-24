@@ -12,6 +12,16 @@ final FlutterSignal<bool> vibeVisibleSignal = signal(true);
 final FlutterSignal<double> vibeRenderScaleSignal = signal(0.50);
 final FlutterSignal<VibeStyle> vibeStyleSignal = signal(VibeStyle.aurora);
 
+/// Sets [vibeRenderScaleSignal], clamped to
+/// [minVibeRenderScale]..[maxVibeRenderScale] so direct assignments and
+/// persisted settings cannot push the shader scale out of range.
+void setVibeRenderScale(double value) {
+  vibeRenderScaleSignal.value = value.clamp(
+    minVibeRenderScale,
+    maxVibeRenderScale,
+  );
+}
+
 extension VibeStyleLabel on VibeStyle {
   String get label => switch (this) {
     VibeStyle.aurora => 'Сияние',

@@ -1,4 +1,5 @@
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/rust_models.dart';
 
@@ -14,9 +15,15 @@ final FlutterSignal<List<SimpleTrackDto>> historyTracksSignal =
 final FlutterSignal<bool> isHistoryLoadingSignal = signal<bool>(false);
 final FlutterSignal<bool> historyHasMoreSignal = signal<bool>(true);
 
-/// Reloads the history from the first page.
+/// Bumped by [refreshHistory] so a page load superseded by a refresh (or
+/// started under a previous account) can drop its result on completion.
+int _historyEpoch = 0;
+
+/// Reloads the history from the first page. Supersedes any in-flight page
+/// load: the epoch bump makes that load drop its result instead of
+/// appending it to the refreshed list.
 Future<void> refreshHistory() async {
-  if (isHistoryLoadingSignal.value) return;
+  _historyEpoch++;
   historyTracksSignal.value = const [];
   historyHasMoreSignal.value = true;
   await _loadHistoryPage();
@@ -29,6 +36,8 @@ Future<void> loadMoreHistory() async {
 }
 
 Future<void> _loadHistoryPage() async {
+  final epoch = _historyEpoch;
+  final ctx = appContextSignal.value;
   isHistoryLoadingSignal.value = true;
   try {
     final offset = historyTracksSignal.value.length;
@@ -38,6 +47,11 @@ Future<void> _loadHistoryPage() async {
         limit: BigInt.from(historyPageSize),
       ),
     );
+    // Superseded by a refresh, or the account changed while awaiting:
+    // drop the page without touching the list or hasMore.
+    if (epoch != _historyEpoch || !identical(appContextSignal.value, ctx)) {
+      return;
+    }
     if (page == null) {
       // Stop paging on failure instead of retrying on every scroll tick;
       // pull-to-refresh starts over.
@@ -47,6 +61,10 @@ Future<void> _loadHistoryPage() async {
     historyTracksSignal.value = [...historyTracksSignal.value, ...page];
     if (page.length < historyPageSize) historyHasMoreSignal.value = false;
   } finally {
-    isHistoryLoadingSignal.value = false;
+    // Only the current epoch owns the flag: a superseded load must not
+    // clear it under the refresh that replaced it. Deliberately no
+    // identical-ctx check here — after a bare logout/login (no refresh)
+    // this load still owns the flag and must clear it, or loading sticks.
+    if (epoch == _historyEpoch) isHistoryLoadingSignal.value = false;
   }
 }

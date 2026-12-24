@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
+import 'package:yayma/src/features/core/services/optimistic.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/rooms/providers/room_provider.dart';
@@ -193,7 +194,7 @@ class PlaybackController {
   /// Moves the queue track from absolute index [from] to [to]. [to] is the
   /// final position of the item in the list after the removal, matching the
   /// `onReorderItem` semantics used by the queue panel.
-  static Future<void> reorderQueue(int from, int to) =>
+  static Future<bool> reorderQueue(int from, int to) =>
       runRustAction((ctx) => ctx.queueReorder(from: from, to: to));
 
   /// Appends [trackId] to the end of the playback queue. Returns whether the
@@ -206,22 +207,38 @@ class PlaybackController {
   /// state.
   static Future<bool> clearQueue() => runRustAction((ctx) => ctx.queueClear());
 
-  static Future<void> toggleShuffle() =>
-      runRustAction((ctx) => ctx.toggleShuffle());
-  static Future<void> toggleRepeat() =>
-      runRustAction((ctx) => ctx.toggleRepeatMode());
+  static Future<void> toggleShuffle() {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction((ctx) => ctx.toggleShuffle());
+  }
+
+  static Future<void> toggleRepeat() {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction((ctx) => ctx.toggleRepeatMode());
+  }
 
   /// Sets the repeat mode to an exact value instead of cycling it. Used where
   /// the target mode is known precisely, e.g. the Android media notification
   /// (AudioServiceRepeatMode has none/all/one and no toggle semantics).
-  static Future<void> setRepeatMode(RepeatModeDto mode) =>
-      runRustAction((ctx) => ctx.setRepeatMode(mode: mode));
+  static Future<void> setRepeatMode(RepeatModeDto mode) {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction((ctx) => ctx.setRepeatMode(mode: mode));
+  }
 
   /// Enables or disables shuffle directly instead of toggling, mirroring
   /// [setRepeatMode] for the Android media notification.
-  static Future<void> setShuffle({required bool enabled}) =>
-      runRustAction((ctx) => ctx.setShuffle(enabled: enabled));
-  static Future<void> stop() => runRustAction((ctx) => ctx.stop());
+  static Future<void> setShuffle({required bool enabled}) {
+    if (_blockedByRoom()) return Future.value();
+    return runRustAction((ctx) => ctx.setShuffle(enabled: enabled));
+  }
+
+  /// Stops playback. Blocked for room listeners like the other transport
+  /// actions, unless [force] is set: teardown paths (logout, the media
+  /// notification's stop) stop playback even for a listener.
+  static Future<void> stop({bool force = false}) {
+    if (!force && _blockedByRoom()) return Future.value();
+    return runRustAction((ctx) => ctx.stop());
+  }
 
   static Future<void> toggleDislike({required String trackId}) =>
       runRustAction((ctx) => ctx.toggleDislike(trackId: trackId));
@@ -238,21 +255,23 @@ class PlaybackController {
   static Future<void> changeTransientVolumeGain(int gain) =>
       runRustAction((ctx) => ctx.setTransientVolumeGain(gain: gain));
 
-  static Future<void> seekTo(Duration duration) {
-    if (_blockedByRoom()) return Future.value();
+  static Future<void> seekTo(Duration duration) async {
+    if (_blockedByRoom()) return;
     // Optimistic update so the timeline stays at the new position even while
     // paused (progress events only tick during playback, and the seek echo
-    // from Rust may take a moment to arrive).
+    // from Rust may take a moment to arrive). Rolls back on failure.
     final current = playerProgressSignal.peek();
-    if (current != null) {
-      final pos = duration.inMilliseconds.clamp(0, current.durationMs);
-      playerProgressSignal.value = PlaybackProgressDto(
-        positionMs: pos,
-        durationMs: current.durationMs,
+    if (current == null) {
+      await runRustAction(
+        (ctx) => ctx.seek(positionMs: duration.inMilliseconds),
       );
+      return;
     }
-    return runRustAction(
-      (ctx) => ctx.seek(positionMs: duration.inMilliseconds),
+    final pos = duration.inMilliseconds.clamp(0, current.durationMs);
+    await optimisticSignal(
+      playerProgressSignal,
+      PlaybackProgressDto(positionMs: pos, durationMs: current.durationMs),
+      () => runRustAction((ctx) => ctx.seek(positionMs: pos)),
     );
   }
 

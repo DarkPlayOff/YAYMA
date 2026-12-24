@@ -10,13 +10,14 @@ import 'package:yayma/src/app/init.dart';
 import 'package:yayma/src/app/system_tray.dart';
 import 'package:yayma/src/app/window_placement.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
-import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/app_logger.dart';
 import 'package:yayma/src/features/core/services/global_hotkey_service.dart';
 import 'package:yayma/src/features/core/theme/app_theme.dart';
+import 'package:yayma/src/features/core/views/widgets/global_notification_listener.dart';
 import 'package:yayma/src/features/core/views/widgets/keyboard_focus.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/shell/views/root_screen.dart';
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 

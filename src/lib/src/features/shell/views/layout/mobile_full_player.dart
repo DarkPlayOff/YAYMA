@@ -12,10 +12,10 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/play_pause_button.dart';
 import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/library/views/track_context_actions.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
@@ -27,6 +27,10 @@ import 'package:yayma/src/features/rooms/providers/room_provider.dart';
 import 'package:yayma/src/features/shell/views/layout/mobile_cover_swipe.dart';
 import 'package:yayma/src/features/shell/views/layout/mobile_plate.dart';
 import 'package:yayma/src/rust_models.dart';
+
+part 'mobile_full_player_marquee.dart';
+part 'mobile_full_player_metrics.dart';
+part 'mobile_full_player_panel.dart';
 
 final FlutterSignal<bool> mobileFullPlayerOpenSignal = signal(false);
 
@@ -312,7 +316,7 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
   }
 
   /// Distance the cover travels to bring the neighbour in, matching the
-  /// layout in [_buildAnimated].
+  /// layout in [_MobileFullPlayerPanelMorph].
   double _swipeTravel(BuildContext context) {
     final metrics = _FullPlayerMetrics.resolve(
       MediaQuery.sizeOf(context),
@@ -457,8 +461,8 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
               builder: (context, coverScale, child) => AnimatedBuilder(
                 animation: _animations,
                 child: child,
-                builder: (context, child) => _buildAnimated(
-                  context,
+                builder: (context, child) => _MobileFullPlayerPanelMorph(
+                  state: this,
                   size: size,
                   metrics: metrics,
                   accent: accent,
@@ -489,302 +493,6 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
           },
         ),
       ),
-    );
-  }
-
-  Widget _buildAnimated(
-    BuildContext context, {
-    required Size size,
-    required _FullPlayerMetrics metrics,
-    required Color accent,
-    required MiniPlateSurface surface,
-    required bool isPlaying,
-    required double coverScale,
-    required String? prevCoverUrl,
-    required String? nextCoverUrl,
-    required double coverFade,
-    required Widget child,
-  }) {
-    final panelT = _controller.value;
-    final coverT = panelT;
-
-    final plateRect = mobileMiniPlayerPlateRect.value ?? widget.plateRect;
-    // The collapsed copy is laid out with the plate's content width, not with
-    // the panel's: the panel is wider than the plate until the very last
-    // frame, and a changing width would re-truncate the title right before
-    // the real mini player takes over.
-    final plateContentWidth = size.width - MiniPlateLayout.sideInset * 2;
-    final closedCoverScale = Platform.isAndroid || isPlaying
-        ? 1.0
-        : AppCoverMotion.smallPausedScale;
-    final closedCoverRect = _closing
-        ? Rect.fromCenter(
-            center: Offset(
-              plateRect.left + MiniPlateLayout.coverCenterOffset,
-              plateRect.center.dy,
-            ),
-            width: MiniPlateLayout.coverSize * closedCoverScale,
-            height: MiniPlateLayout.coverSize * closedCoverScale,
-          )
-        : widget.coverRect;
-
-    final screenRect = Offset.zero & size;
-    final panelRect = Rect.lerp(plateRect, screenRect, panelT)!;
-    // The cover shrinks while the track is paused. Only the open cover is
-    // scaled: the collapsed one keeps the size of the mini plate, so the two
-    // still match when they replace each other.
-    final openCoverRect = Rect.fromCenter(
-      center: metrics.coverRect.center,
-      width: metrics.coverRect.width * coverScale,
-      height: metrics.coverRect.height * coverScale,
-    );
-    // The cover grows with the panel: the panel clips its content, so a
-    // faster growing cover would be cut off at the top.
-    final coverRect = Rect.lerp(closedCoverRect, openCoverRect, coverT)!;
-    // The neighbour covers keep a gap from the current one, so they do not
-    // look glued together while one of them slides in.
-    final neighborDistance = metrics.coverRect.width + kCoverSwipeGap;
-    final panelRadius = ui.lerpDouble(AppRadius.xxxl, 0, panelT)!;
-    final coverRadius = ui.lerpDouble(
-      closedCoverRect.width / 2,
-      AppRadius.xl,
-      coverT,
-    )!;
-
-    // The panel gradient fades in over this window of the progress, over
-    // the opaque mini plate layer below it, so the composited background
-    // stays fully opaque for the whole morph.
-    const panelFadeWindow = 0.28;
-    final panelOpacity = const Interval(
-      0,
-      panelFadeWindow,
-      curve: Curves.easeOut,
-    ).transform(panelT);
-    final scrimOpacity =
-        const Interval(0, 0.7, curve: Curves.easeOut).transform(panelT) * 0.5;
-
-    final cs = Theme.of(context).colorScheme;
-    final baseColor = Color.lerp(
-      cs.surfaceContainerHighest,
-      Colors.black,
-      0.62,
-    )!;
-    final topColor = Color.alphaBlend(
-      accent.withValues(alpha: 0.24),
-      baseColor,
-    );
-    final bottomColor = Color.lerp(baseColor, Colors.black, 0.5)!;
-
-    final miniColor = surface.color;
-    // The mini plate's layers leave in order, not together. The progress
-    // bar goes first and is fully gone before the growing cover's bottom
-    // edge sweeps across the strip it sits in, so the cover never slides
-    // underneath (or over) a live progress line; on close the same window
-    // plays backwards and the bar only returns once the cover has shrunk
-    // clear of the strip. The deadline is geometric: the progress at which
-    // the cover's bottom edge has risen a margin above the strip (its top
-    // in screen coords is the plate's bottom minus its 16px height).
-    // `metrics.coverRect` is the unscaled open rect, so a paused-state
-    // cover scale does not move the interval mid-flight.
-    final progressTop = plateRect.bottom - 16;
-    final coverTravel = closedCoverRect.bottom - metrics.coverRect.bottom;
-    final progressGoneBy = coverTravel > 0
-        ? ((closedCoverRect.bottom - (progressTop - 40)) / coverTravel).clamp(
-            0.08,
-            0.22,
-          )
-        : 0.12;
-    final miniProgressOpacity =
-        1 -
-        Interval(
-          0,
-          progressGoneBy,
-          curve: Curves.easeInOutCubic,
-        ).transform(panelT);
-    // Title and button follow over a wider window than before: the cover
-    // sweeps over the title's left edge as it expands and centres, so the
-    // title must already be on its way out when that starts.
-    final miniContentOpacity =
-        1 -
-        const Interval(
-          0.1,
-          0.38,
-          curve: Curves.easeInOutCubic,
-        ).transform(panelT);
-    final miniBottom = panelRect.bottom - plateRect.bottom;
-
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: ColoredBox(
-            color: Colors.black.withValues(alpha: scrimOpacity),
-          ),
-        ),
-        Positioned.fromRect(
-          rect: panelRect,
-          child: _panelClip(
-            panelRadius: panelRadius,
-            panelT: panelT,
-            child: Stack(
-              children: [
-                // Opaque underlayer: the gradient above fades in over it,
-                // so the panel background never becomes translucent.
-                if (panelOpacity < 1)
-                  Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: miniColor,
-                        borderRadius: BorderRadius.circular(panelRadius),
-                        border: Border.all(color: surface.borderColor),
-                      ),
-                    ),
-                  ),
-                Positioned.fill(
-                  // Alpha lives in the gradient stops instead of an Opacity
-                  // widget: same pixels, no full-screen saveLayer per frame.
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          topColor.withValues(alpha: panelOpacity),
-                          baseColor.withValues(alpha: panelOpacity),
-                          bottomColor.withValues(alpha: panelOpacity),
-                        ],
-                        stops: const [0, 0.45, 1],
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: -panelRect.left,
-                  top: -panelRect.top,
-                  width: size.width,
-                  height: size.height,
-                  // The content repaints on every position tick; keep the
-                  // full-screen panel gradient out of that repaint.
-                  child: RepaintBoundary(
-                    child: IgnorePointer(ignoring: panelT < 0.35, child: child),
-                  ),
-                ),
-                if (miniContentOpacity > 0)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: miniBottom,
-                    height: 72,
-                    child: Opacity(
-                      opacity: miniContentOpacity,
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        alignment: Alignment.centerLeft,
-                        children: [
-                          Positioned(
-                            left: MiniPlateLayout.titleInset,
-                            width: MiniPlateLayout.titleWidth(
-                              plateContentWidth,
-                            ),
-                            child: const MiniTrackTextInfo(),
-                          ),
-                          const Positioned(
-                            right: 8,
-                            top: 0,
-                            bottom: 0,
-                            child: Center(child: MiniPlayPauseButton()),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                if (coverFade < 1) ...[
-                  // The neighbour covers stay mounted off-screen: that resolves,
-                  // downloads and rasterises their artwork ahead of the swipe,
-                  // so the cover that slides in is already there.
-                  // They only become visible and interactive while they actually
-                  // slide in, so the off-screen copies never paint or steal
-                  // gestures.
-                  for (final neighbour in [
-                    (direction: -1, url: prevCoverUrl),
-                    (direction: 1, url: nextCoverUrl),
-                  ])
-                    _buildCover(
-                      context,
-                      panelRect,
-                      openCoverRect,
-                      coverRadius,
-                      metrics.coverRect.width,
-                      dx:
-                          _coverSwipe.value +
-                          neighbour.direction * neighborDistance,
-                      coverUrl:
-                          _swipe.direction == neighbour.direction &&
-                              _swipe.canCommit
-                          ? _swipe.incomingUrl
-                          : neighbour.url,
-                      opacity:
-                          _swipe.direction == neighbour.direction &&
-                              _swipe.canCommit
-                          ? 1 - coverFade
-                          : 0,
-                      interactive:
-                          coverFade == 0 &&
-                          _swipe.direction == neighbour.direction &&
-                          _swipe.canCommit,
-                    ),
-                  _buildCover(
-                    context,
-                    panelRect,
-                    coverRect,
-                    coverRadius,
-                    metrics.coverRect.width,
-                    dx: _coverSwipe.value,
-                    coverUrl: _swipe.holdUrl,
-                    opacity: 1 - coverFade,
-                    scale: 1 - 0.06 * coverFade,
-                    interactive: coverFade == 0,
-                    onTap: () {
-                      final albumId = trackMetadataSignal().albumId;
-                      if (albumId != null) _openAlbum(albumId.toString());
-                    },
-                  ),
-                ],
-                if (miniProgressOpacity > 0)
-                  Positioned(
-                    left: MiniPlateLayout.sideInset,
-                    width: MiniPlateLayout.progressWidth(plateContentWidth),
-                    bottom: miniBottom,
-                    height: 16,
-                    child: Opacity(
-                      opacity: miniProgressOpacity,
-                      // Sliding down as it fades (and back up on close)
-                      // makes the early exit read as motion, not a pop.
-                      child: Transform.translate(
-                        offset: Offset(0, (1 - miniProgressOpacity) * 6),
-                        child: const MiniProgressSlider(),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// The panel only needs a clip while it grows over the screen: when open it
-  /// is the whole screen and the rounded corners are gone, so the clip layer
-  /// would be pure per-frame cost.
-  Widget _panelClip({
-    required double panelRadius,
-    required double panelT,
-    required Widget child,
-  }) {
-    if (panelT >= 1) return child;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(panelRadius),
-      child: child,
     );
   }
 
@@ -885,93 +593,6 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
           ),
         ),
       ),
-    );
-  }
-}
-
-class _FullPlayerMetrics {
-  final Rect coverRect;
-  final double coverSpace;
-  final double headerHeight;
-  final double infoHeight;
-  final double progressHeight;
-  final double controlsHeight;
-  final double actionsHeight;
-  final double bottomGap;
-  final double sectionWidth;
-  final double horizontalPadding;
-
-  const _FullPlayerMetrics({
-    required this.coverRect,
-    required this.coverSpace,
-    required this.headerHeight,
-    required this.infoHeight,
-    required this.progressHeight,
-    required this.controlsHeight,
-    required this.actionsHeight,
-    required this.bottomGap,
-    required this.sectionWidth,
-    required this.horizontalPadding,
-  });
-
-  factory _FullPlayerMetrics.resolve(Size size, EdgeInsets padding) {
-    final compact = size.height < 700;
-    final headerHeight = compact ? 48.0 : 56.0;
-    final infoHeight = compact ? 68.0 : 78.0;
-    const progressHeight = 68.0;
-    final controlsHeight = compact ? 76.0 : 88.0;
-    final actionsHeight = compact ? 52.0 : 58.0;
-    final bottomGap = compact ? 4.0 : 8.0;
-    final minPadding = size.width < 420 ? 20.0 : 28.0;
-    final sectionWidth = math.min<double>(size.width - minPadding * 2, 520);
-    // On wide windows (tablets, landscape) the phone-wide column is centred
-    // instead of hugging the left edge while the header above it is centred.
-    final horizontalPadding = math.max<double>(
-      minPadding,
-      (size.width - sectionWidth) / 2,
-    );
-    final safeHeight = math.max<double>(
-      0,
-      size.height - padding.top - padding.bottom,
-    );
-    final fixedHeight =
-        headerHeight +
-        infoHeight +
-        progressHeight +
-        controlsHeight +
-        actionsHeight +
-        bottomGap;
-    // The column spends these two gaps around the cover, so they come out of
-    // the cover budget — otherwise the column overflows by exactly their sum.
-    const coverGap = 12.0;
-    const coverTopGap = 12.0;
-    final availableForCover = math.max<double>(
-      0,
-      safeHeight - fixedHeight - coverGap - coverTopGap,
-    );
-    final coverSide = math.max<double>(
-      1,
-      math.min<double>(sectionWidth, availableForCover),
-    );
-    // The cover sits right under the header and the title right under the
-    // cover; the height that is left over goes between the title and the
-    // progress bar, so the controls stay anchored to the bottom.
-    final coverTop = padding.top + headerHeight + coverTopGap;
-    // The cover is centred in the section: it is height-limited on wide
-    // windows and would otherwise hang on the left of a centred column.
-    final coverLeft = horizontalPadding + (sectionWidth - coverSide) / 2;
-
-    return _FullPlayerMetrics(
-      coverRect: Rect.fromLTWH(coverLeft, coverTop, coverSide, coverSide),
-      coverSpace: coverSide + coverGap + coverTopGap,
-      headerHeight: headerHeight,
-      infoHeight: infoHeight,
-      progressHeight: progressHeight,
-      controlsHeight: controlsHeight,
-      actionsHeight: actionsHeight,
-      bottomGap: bottomGap,
-      sectionWidth: sectionWidth,
-      horizontalPadding: horizontalPadding,
     );
   }
 }
@@ -1525,147 +1146,6 @@ class _FullPlayerTrackInfo extends StatelessWidget {
               onArtistTap: onOpenArtist,
             ),
           ],
-        );
-      },
-    );
-  }
-}
-
-/// Single-line title that scrolls horizontally when it does not fit the
-/// available width, with a short pause at both ends. Static (clipped) when
-/// it fits or when animations are disabled.
-class _MarqueeTitle extends StatefulWidget {
-  final String text;
-  final String? version;
-  final double? versionFontSize;
-  final TextStyle style;
-
-  const _MarqueeTitle({
-    required this.text,
-    required this.style,
-    this.version,
-    this.versionFontSize,
-  });
-
-  @override
-  State<_MarqueeTitle> createState() => _MarqueeTitleState();
-}
-
-class _MarqueeTitleState extends State<_MarqueeTitle>
-    with SingleTickerProviderStateMixin {
-  static const double _gap = 48;
-  static const double _speed = 40;
-
-  late final AnimationController _controller = AnimationController(vsync: this);
-  late final CurvedAnimation _position = CurvedAnimation(
-    parent: _controller,
-    curve: const Interval(0.08, 0.88),
-  );
-
-  double _distance = 0;
-
-  @override
-  void dispose() {
-    _position.dispose();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _syncAnimation({required bool scrolling, required double distance}) {
-    if (!scrolling) {
-      if (_controller.isAnimating) _controller.stop();
-      _distance = 0;
-      return;
-    }
-    if (_distance == distance && _controller.isAnimating) return;
-
-    _distance = distance;
-    final travelMs = distance / _speed * 1000;
-    _controller.duration = Duration(
-      milliseconds: (travelMs / 0.8).round().clamp(4000, 60000),
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _distance == 0) return;
-      _controller
-        ..value = 0
-        ..repeat();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final span = trackTitleSpan(
-      context,
-      title: widget.text,
-      version: widget.version,
-      versionFontSize: widget.versionFontSize,
-      style: widget.style,
-    );
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final painter = TextPainter(
-          text: span,
-          textDirection: Directionality.of(context),
-          maxLines: 1,
-          textScaler: MediaQuery.textScalerOf(context),
-        )..layout();
-        final textWidth = painter.width;
-        final textHeight = painter.height;
-        painter.dispose();
-        final reduceMotion = MediaQuery.of(context).disableAnimations;
-        final overflow =
-            constraints.hasBoundedWidth &&
-            textWidth > constraints.maxWidth &&
-            !reduceMotion;
-
-        _syncAnimation(scrolling: overflow, distance: textWidth + _gap);
-
-        final text = Text.rich(
-          span,
-          maxLines: 1,
-          softWrap: false,
-          overflow: TextOverflow.clip,
-        );
-
-        if (!overflow) {
-          return Align(alignment: Alignment.centerLeft, child: text);
-        }
-
-        // The marquee animates on every frame. Without a repaint boundary
-        // here the moving Transform would repaint its whole ancestry (panel
-        // gradients, buttons, slider), not just the text.
-        return RepaintBoundary(
-          child: ClipRect(
-            child: SizedBox(
-              width: constraints.maxWidth,
-              height: textHeight,
-              child: OverflowBox(
-                alignment: Alignment.centerLeft,
-                minWidth: 0,
-                maxWidth: double.infinity,
-                child: AnimatedBuilder(
-                  animation: _position,
-                  builder: (context, child) => Transform.translate(
-                    offset: Offset(-_position.value * _distance, 0),
-                    child: child,
-                  ),
-                  child: RepaintBoundary(
-                    // The text itself never changes, so let it scroll as a
-                    // cached layer.
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        text,
-                        const SizedBox(width: _gap),
-                        text,
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
         );
       },
     );

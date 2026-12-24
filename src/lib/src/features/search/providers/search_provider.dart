@@ -3,6 +3,8 @@ import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/services/debouncer.dart';
 import 'package:yayma/src/rust_models.dart';
 
+const Duration searchDebounceDelay = Duration(milliseconds: 300);
+
 final FlutterSignal<String> searchQuerySignal = signal<String>('');
 
 /// Search results signal (automatically updates when searchQuerySignal changes)
@@ -14,11 +16,10 @@ final FutureSignal<SearchResultsDto?> searchResultsSignal =
       final ctx = appContextSignal.value;
       if (ctx == null) return null;
 
-      try {
-        return await ctx.search(query: query);
-      } on Object {
-        return null;
-      }
+      // Errors propagate: search_view renders searchResultsAsync.hasError
+      // as CommonErrorWidget, so swallowing to null would show the empty
+      // state instead of the failure.
+      return await ctx.search(query: query);
     });
 
 final Debouncer _searchDebouncer = Debouncer();
@@ -26,7 +27,7 @@ final Debouncer _searchDebouncer = Debouncer();
 void setSearchQuery(String query) {
   _searchDebouncer.run(() {
     searchQuerySignal.value = query;
-  }, const Duration(milliseconds: 300));
+  }, searchDebounceDelay);
 }
 
 Future<void> disposeSearch() async {

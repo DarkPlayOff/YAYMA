@@ -56,6 +56,24 @@ class CommonTrackTile extends StatefulWidget {
   State<CommonTrackTile> createState() => _CommonTrackTileState();
 }
 
+/// Per-tile derived bools: a computed only notifies its tile when that
+/// tile's own value flips, instead of every tile rebuilding on any change
+/// to the whole downloaded/downloading sets or the current track id.
+FlutterComputed<bool> _isCurrentTrackComputed(String trackId) =>
+    computed(() => currentTrackIdSignal.value == trackId);
+
+FlutterComputed<bool> _trackSetComputed(
+  ReadonlySignal<Set<String>> source,
+  String trackId,
+) => computed(() => source.value.contains(trackId));
+
+/// Reads [computed] with a subscription only while the hosting tab is
+/// visible (see [visibleSignal]); [TabVisibility.of] subscribes the
+/// builder to visibility flips so it re-reads fresh once the tab opens.
+bool _visibleComputed(BuildContext context, FlutterComputed<bool> computed) {
+  return TabVisibility.of(context) ? computed.value : computed.peek();
+}
+
 class _CommonTrackTileState extends State<CommonTrackTile> {
   final ValueNotifier<bool> _isHovered = ValueNotifier(false);
   final ValueNotifier<bool> _isPressed = ValueNotifier(false);
@@ -285,6 +303,28 @@ class _TrackTileTitle extends StatefulWidget {
 
 class _TrackTileTitleState extends State<_TrackTileTitle> {
   bool _hovered = false;
+  late FlutterComputed<bool> _isCurrent;
+
+  @override
+  void initState() {
+    super.initState();
+    _isCurrent = _isCurrentTrackComputed(widget.trackId);
+  }
+
+  @override
+  void didUpdateWidget(_TrackTileTitle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.trackId != widget.trackId) {
+      _isCurrent.dispose();
+      _isCurrent = _isCurrentTrackComputed(widget.trackId);
+    }
+  }
+
+  @override
+  void dispose() {
+    _isCurrent.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -299,9 +339,7 @@ class _TrackTileTitleState extends State<_TrackTileTitle> {
         onTap: widget.onTap,
         child: SignalBuilder(
           builder: (context) {
-            // No subscription while the hosting tab is hidden.
-            final isCurrent =
-                visibleSignal(context, currentTrackIdSignal) == widget.trackId;
+            final isCurrent = _visibleComputed(context, _isCurrent);
             return Text.rich(
               trackTitleSpan(
                 context,
@@ -330,7 +368,7 @@ class _TrackTileTitleState extends State<_TrackTileTitle> {
 }
 
 /// Download state of the track, shown right after the title.
-class _TrackTileDownloadBadge extends StatelessWidget {
+class _TrackTileDownloadBadge extends StatefulWidget {
   final String trackId;
   final bool isNarrow;
 
@@ -340,29 +378,59 @@ class _TrackTileDownloadBadge extends StatelessWidget {
   });
 
   @override
+  State<_TrackTileDownloadBadge> createState() =>
+      _TrackTileDownloadBadgeState();
+}
+
+class _TrackTileDownloadBadgeState extends State<_TrackTileDownloadBadge> {
+  late FlutterComputed<bool> _isDownloading;
+  late FlutterComputed<bool> _isDownloaded;
+
+  @override
+  void initState() {
+    super.initState();
+    _isDownloading = _trackSetComputed(downloadingTracksSignal, widget.trackId);
+    _isDownloaded = _trackSetComputed(downloadedTracksSignal, widget.trackId);
+  }
+
+  @override
+  void didUpdateWidget(_TrackTileDownloadBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.trackId != widget.trackId) {
+      _isDownloading.dispose();
+      _isDownloaded.dispose();
+      _isDownloading = _trackSetComputed(
+        downloadingTracksSignal,
+        widget.trackId,
+      );
+      _isDownloaded = _trackSetComputed(downloadedTracksSignal, widget.trackId);
+    }
+  }
+
+  @override
+  void dispose() {
+    _isDownloading.dispose();
+    _isDownloaded.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return SignalBuilder(
       builder: (context) {
-        // No subscription while the hosting tab is hidden.
-        final isDownloading = visibleSignal(
-          context,
-          downloadingTracksSignal,
-        ).contains(trackId);
-        final isDownloaded = visibleSignal(
-          context,
-          downloadedTracksSignal,
-        ).contains(trackId);
+        final isDownloading = _visibleComputed(context, _isDownloading);
+        final isDownloaded = _visibleComputed(context, _isDownloaded);
         if (!isDownloading && !isDownloaded) return const SizedBox.shrink();
         return Padding(
           padding: const EdgeInsets.only(left: 6),
           child: isDownloading
               ? M3ECircularWavyProgressIndicator(
                   strokeWidth: 2,
-                  size: isNarrow ? 12 : 14,
+                  size: widget.isNarrow ? 12 : 14,
                 )
               : Icon(
                   Icons.download_done_rounded,
-                  size: isNarrow ? 14 : 16,
+                  size: widget.isNarrow ? 14 : 16,
                   color: Theme.of(context).colorScheme.primary,
                 ),
         );
@@ -373,26 +441,56 @@ class _TrackTileDownloadBadge extends StatelessWidget {
 
 /// Badge over leading (usually the cover): visible only on the current track.
 /// While playing — animated equalizer, while paused — static.
-class _LeadingPlayingBadge extends StatelessWidget {
+class _LeadingPlayingBadge extends StatefulWidget {
   final String trackId;
   final Widget child;
 
   const _LeadingPlayingBadge({required this.trackId, required this.child});
 
   @override
+  State<_LeadingPlayingBadge> createState() => _LeadingPlayingBadgeState();
+}
+
+class _LeadingPlayingBadgeState extends State<_LeadingPlayingBadge> {
+  late FlutterComputed<bool> _isCurrent;
+  late final FlutterComputed<bool> _isPlaying = computed(
+    () => isPlayingSignal.value,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _isCurrent = _isCurrentTrackComputed(widget.trackId);
+  }
+
+  @override
+  void didUpdateWidget(_LeadingPlayingBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.trackId != widget.trackId) {
+      _isCurrent.dispose();
+      _isCurrent = _isCurrentTrackComputed(widget.trackId);
+    }
+  }
+
+  @override
+  void dispose() {
+    _isCurrent.dispose();
+    _isPlaying.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return SignalBuilder(
       builder: (context) {
-        // No subscriptions while the hosting tab is hidden.
-        final isCurrent =
-            visibleSignal(context, currentTrackIdSignal) == trackId;
-        if (!isCurrent) return child;
-        final isPlaying = visibleSignal(context, isPlayingSignal);
+        final isCurrent = _visibleComputed(context, _isCurrent);
+        if (!isCurrent) return widget.child;
+        final isPlaying = _visibleComputed(context, _isPlaying);
         final scheme = Theme.of(context).colorScheme;
         return Stack(
           clipBehavior: Clip.none,
           children: [
-            child,
+            widget.child,
             Positioned(
               right: -6,
               bottom: -6,

@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 
 /// Cancelling the prompt with the keyboard open used to dispose the
 /// [TextEditingController] on pop, while the still-animating dialog rebuilt on

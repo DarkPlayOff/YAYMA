@@ -60,12 +60,53 @@ final LruMap<String, FutureSignal<LyricsResult>> _lyricsCache = LruMap(
   maximumSize: _maxLyricsCacheSize,
 );
 
-/// Last transport failure per track, so a failed fetch is retried on a later
-/// read instead of being pinned as "no lyrics" for the whole session.
-final Map<String, DateTime> _lyricsFailedAt = {};
-
 /// How long a failed fetch stays cached before [lyricsSignal] retries it.
 const Duration _lyricsRetryDelay = Duration(seconds: 20);
+
+/// TTL decision for failed lyrics fetches, extracted from [lyricsSignal] so
+/// it can be unit-tested with a fake clock. A failure is "fresh" for
+/// [retryDelay] after [markFailed]; only then does [shouldRetry] turn true.
+/// A track with no recorded failure never retries ([shouldRetry] is false)
+/// and is never fresh ([isFreshFailure] is false).
+class LyricsRetryCache {
+  LyricsRetryCache({
+    DateTime Function()? now,
+    this.retryDelay = _lyricsRetryDelay,
+  }) : now = now ?? DateTime.now;
+
+  /// Clock used for every timestamp; injectable for tests.
+  final DateTime Function() now;
+
+  /// How long a recorded failure suppresses a retry.
+  final Duration retryDelay;
+
+  final Map<String, DateTime> _failedAt = {};
+
+  /// Records a failure for [trackId] at the current clock time.
+  void markFailed(String trackId) => _failedAt[trackId] = now();
+
+  /// True while [trackId]'s failure is younger than [retryDelay].
+  bool isFreshFailure(String trackId) {
+    final failedAt = _failedAt[trackId];
+    return failedAt != null && now().difference(failedAt) < retryDelay;
+  }
+
+  /// True once [trackId]'s failure is at least [retryDelay] old.
+  bool shouldRetry(String trackId) {
+    final failedAt = _failedAt[trackId];
+    return failedAt != null && now().difference(failedAt) >= retryDelay;
+  }
+
+  /// Drops [trackId]'s recorded failure, if any.
+  void forget(String trackId) => _failedAt.remove(trackId);
+
+  /// Drops every recorded failure.
+  void clear() => _failedAt.clear();
+}
+
+/// Last transport failure per track, so a failed fetch is retried on a later
+/// read instead of being pinned as "no lyrics" for the whole session.
+final LyricsRetryCache _lyricsRetryCache = LyricsRetryCache();
 
 /// Drops every cached lyrics fetch so the next [lyricsSignal] read refetches
 /// from Rust. Call this when the set of enabled lyrics providers changes —
@@ -74,22 +115,23 @@ const Duration _lyricsRetryDelay = Duration(seconds: 20);
 /// Also call from logout to avoid leaking per-user data.
 void clearLyricsCache() {
   _lyricsCache.clear();
-  _lyricsFailedAt.clear();
+  _lyricsRetryCache.clear();
 }
 
 FutureSignal<LyricsResult> lyricsSignal(String trackId) {
   final existing = _lyricsCache[trackId];
-  final failedAt = _lyricsFailedAt[trackId];
-  if (existing != null &&
-      (failedAt == null ||
-          DateTime.now().difference(failedAt) < _lyricsRetryDelay)) {
+  if (existing != null && !_lyricsRetryCache.shouldRetry(trackId)) {
     return existing;
   }
-  _lyricsFailedAt.remove(trackId);
+  _lyricsRetryCache.forget(trackId);
   final created = futureSignal<LyricsResult>(() async {
     final ctx = appContextSignal.value;
-    // No context yet is not a provider failure: don't cache it as one.
-    if (ctx == null) return LyricsResult([], '');
+    // No context yet: record a failure so this empty result is retried
+    // after the TTL instead of being cached as a successful "no lyrics".
+    if (ctx == null) {
+      _lyricsRetryCache.markFailed(trackId);
+      return LyricsResult([], '');
+    }
     try {
       final result = await ctx.getLyrics(trackId: trackId);
       if (result == null) return LyricsResult([], '');
@@ -97,7 +139,7 @@ FutureSignal<LyricsResult> lyricsSignal(String trackId) {
     } on Object {
       // A transient provider failure retries after the TTL instead of being
       // pinned as "no lyrics".
-      _lyricsFailedAt[trackId] = DateTime.now();
+      _lyricsRetryCache.markFailed(trackId);
       return LyricsResult([], '');
     }
   });

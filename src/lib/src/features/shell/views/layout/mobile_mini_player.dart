@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/features/shell/views/layout/mobile_full_player.dart';
 import 'package:yayma/src/features/shell/views/layout/mobile_plate.dart';
@@ -20,9 +20,14 @@ class MobileMiniPlayer extends StatefulWidget {
   State<MobileMiniPlayer> createState() => _MobileMiniPlayerState();
 }
 
-class _MobileMiniPlayerState extends State<MobileMiniPlayer> {
+class _MobileMiniPlayerState extends State<MobileMiniPlayer>
+    with SingleTickerProviderStateMixin {
+  static const _expandDragThreshold = 0.12;
+  static const _dragAnimationDuration = Duration(milliseconds: 300);
   final GlobalKey _plateKey = GlobalKey();
-  double _dragOffset = 0;
+  final ValueNotifier<double> _dragOffset = ValueNotifier(0);
+  late final AnimationController _dragAnimation;
+  late final Tween<double> _dragTween;
   bool _isNext = true;
   bool _swiping = false;
   Duration _animationDuration = Duration.zero;
@@ -116,7 +121,7 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer> {
     final normalizedVelocity = -velocity / distance;
     final projected = (progress + normalizedVelocity * 0.1).clamp(0.0, 1.0);
     _expandController!.endDrag(
-      expand: projected > 0.12,
+      expand: projected > _expandDragThreshold,
       velocity: normalizedVelocity,
     );
     _resetExpandDrag();
@@ -124,7 +129,9 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer> {
 
   void _onExpandDragCancel() {
     if (_expandingFromDrag) {
-      _expandController!.endDrag(expand: _expandController!.progress > 0.12);
+      _expandController!.endDrag(
+        expand: _expandController!.progress > _expandDragThreshold,
+      );
     }
     _resetExpandDrag();
   }
@@ -136,6 +143,32 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _dragAnimation =
+        AnimationController(vsync: this, duration: _dragAnimationDuration)
+          ..addListener(() {
+            _dragOffset.value = _dragTween.transform(_dragAnimation.value);
+          });
+    _dragTween = Tween<double>(begin: 0, end: 0);
+  }
+
+  /// Animates the drag offset to [target] (skip collapse / spring back):
+  /// only the plate's ValueListenableBuilder rebuilds per tick.
+  Future<void> _animateDragTo(double target) async {
+    if (!mounted) return;
+    _animationDuration = _dragAnimationDuration;
+    _dragTween
+      ..begin = _dragOffset.value
+      ..end = target;
+    try {
+      await _dragAnimation.forward(from: 0);
+    } on Object {
+      // Disposed mid-flight; nothing left to animate.
+    }
+  }
+
+  @override
   void dispose() {
     // At progress 1 the full player is open and this bar is unmounted; the
     // full player owns the panel from there, so collapsing here would shut it
@@ -143,22 +176,21 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer> {
     if (_expandingFromDrag && (_expandController?.progress ?? 1) < 1) {
       _expandController?.endDrag(expand: false);
     }
+    _dragAnimation.dispose();
+    _dragOffset.dispose();
     super.dispose();
   }
 
   void _onDragStart(DragStartDetails details) {
     if (_swiping) return;
-    setState(() {
-      _animationDuration = Duration.zero;
-      _dragOffset = 0;
-    });
+    _dragAnimation.stop();
+    _animationDuration = Duration.zero;
+    _dragOffset.value = 0;
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
     if (_swiping) return;
-    setState(() {
-      _dragOffset += details.primaryDelta ?? 0;
-    });
+    _dragOffset.value += details.primaryDelta ?? 0;
   }
 
   Future<void> _onDragEnd(DragEndDetails details) async {
@@ -170,46 +202,26 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer> {
     final collapseLeftOffset = minWidth - defaultWidth;
     final collapseRightOffset = defaultWidth - minWidth;
     final velocity = details.primaryVelocity ?? 0;
+    final dragOffset = _dragOffset.value;
 
-    const transitionDuration = Duration(milliseconds: 300);
-
-    if (_dragOffset > 100 || velocity > 300) {
+    if (dragOffset > 100 || velocity > 300) {
       _swiping = true;
-      setState(() {
-        _isNext = false;
-        _animationDuration = transitionDuration;
-        _dragOffset = collapseRightOffset;
-      });
-      await Future<void>.delayed(transitionDuration);
+      setState(() => _isNext = false);
+      await _animateDragTo(collapseRightOffset);
+      if (!mounted) return;
       await PlaybackController.prev();
       _swiping = false;
-      if (mounted) {
-        setState(() {
-          _animationDuration = transitionDuration;
-          _dragOffset = 0;
-        });
-      }
-    } else if (_dragOffset < -100 || velocity < -300) {
+      if (mounted) await _animateDragTo(0);
+    } else if (dragOffset < -100 || velocity < -300) {
       _swiping = true;
-      setState(() {
-        _isNext = true;
-        _animationDuration = transitionDuration;
-        _dragOffset = collapseLeftOffset;
-      });
-      await Future<void>.delayed(transitionDuration);
+      setState(() => _isNext = true);
+      await _animateDragTo(collapseLeftOffset);
+      if (!mounted) return;
       await PlaybackController.next();
       _swiping = false;
-      if (mounted) {
-        setState(() {
-          _animationDuration = transitionDuration;
-          _dragOffset = 0;
-        });
-      }
+      if (mounted) await _animateDragTo(0);
     } else {
-      setState(() {
-        _animationDuration = transitionDuration;
-        _dragOffset = 0;
-      });
+      await _animateDragTo(0);
     }
   }
 
@@ -239,15 +251,6 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer> {
 
         final screenWidth = MediaQuery.sizeOf(context).width;
         final defaultWidth = screenWidth - MiniPlateLayout.sideInset * 2;
-
-        final slideTranslation = _dragOffset > 0 ? _dragOffset : 0.0;
-        final slideWidth = (defaultWidth - _dragOffset.abs()).clamp(
-          80.0,
-          defaultWidth,
-        );
-
-        final contentOpacity = (1.0 - _dragOffset.abs() / 150).clamp(0.0, 1.0);
-        final buttonOpacity = (1.0 - _dragOffset.abs() / 100).clamp(0.0, 1.0);
 
         final meta = trackMetadataSignal();
         final playerOpen = mobileFullPlayerOpenSignal();
@@ -299,69 +302,85 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer> {
                   clipBehavior: Clip.none,
                   alignment: Alignment.centerLeft,
                   children: [
-                    AnimatedPositioned(
-                      duration: _animationDuration,
-                      curve: Curves.easeOutCubic,
-                      left: slideTranslation,
-                      width: slideWidth,
-                      height: barHeight,
-                      child: Container(
-                        key: _plateKey,
-                        decoration: BoxDecoration(
-                          color: surface.color,
-                          borderRadius: BorderRadius.circular(AppRadius.xxxl),
-                        ),
-                        // The border is a foreground decoration on purpose: a
-                        // border inside `decoration` adds 1px of padding
-                        // around the content, and the full player collapses
-                        // into this plate, so both have to line up exactly.
-                        foregroundDecoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(AppRadius.xxxl),
-                          border: Border.all(color: surface.borderColor),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(AppRadius.xxxl),
-                          child: Stack(
-                            alignment: Alignment.centerLeft,
-                            children: [
-                              Positioned.fill(
-                                child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 350),
-                                  transitionBuilder: _buildContentTransition,
-                                  child: _TrackContentPair(
-                                    key: ValueKey(meta.id),
-                                    opacity: contentOpacity,
-                                    defaultWidth: defaultWidth,
-                                    animationDuration: _animationDuration,
+                    ValueListenableBuilder<double>(
+                      valueListenable: _dragOffset,
+                      builder: (context, dragOffset, _) {
+                        final contentOpacity = (1.0 - dragOffset.abs() / 150)
+                            .clamp(0.0, 1.0);
+                        final buttonOpacity = (1.0 - dragOffset.abs() / 100)
+                            .clamp(0.0, 1.0);
+                        return Transform.translate(
+                          offset: Offset(dragOffset, 0),
+                          child: Container(
+                            key: _plateKey,
+                            width: defaultWidth,
+                            height: barHeight,
+                            decoration: BoxDecoration(
+                              color: surface.color,
+                              borderRadius: BorderRadius.circular(
+                                AppRadius.xxxl,
+                              ),
+                            ),
+                            // The border is a foreground decoration on purpose: a
+                            // border inside `decoration` adds 1px of padding
+                            // around the content, and the full player collapses
+                            // into this plate, so both have to line up exactly.
+                            foregroundDecoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(
+                                AppRadius.xxxl,
+                              ),
+                              border: Border.all(color: surface.borderColor),
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(
+                                AppRadius.xxxl,
+                              ),
+                              child: Stack(
+                                alignment: Alignment.centerLeft,
+                                children: [
+                                  Positioned.fill(
+                                    child: AnimatedSwitcher(
+                                      duration: const Duration(
+                                        milliseconds: 350,
+                                      ),
+                                      transitionBuilder:
+                                          _buildContentTransition,
+                                      child: _TrackContentPair(
+                                        key: ValueKey(meta.id),
+                                        opacity: contentOpacity,
+                                        defaultWidth: defaultWidth,
+                                        animationDuration: _animationDuration,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ),
-                              Positioned(
-                                right: 8,
-                                child: AnimatedOpacity(
-                                  duration: _animationDuration,
-                                  curve: Curves.easeOutCubic,
-                                  opacity: buttonOpacity,
-                                  child: const MiniPlayPauseButton(),
-                                ),
-                              ),
-                              Positioned(
-                                bottom: 0,
-                                left: progressInset,
-                                right: progressInset,
-                                child: AnimatedOpacity(
-                                  duration: _animationDuration,
-                                  curve: Curves.easeOutCubic,
-                                  opacity: buttonOpacity,
-                                  child: _MiniProgressBar(
-                                    width: defaultWidth - progressInset * 2,
+                                  Positioned(
+                                    right: 8,
+                                    child: AnimatedOpacity(
+                                      duration: _animationDuration,
+                                      curve: Curves.easeOutCubic,
+                                      opacity: buttonOpacity,
+                                      child: const MiniPlayPauseButton(),
+                                    ),
                                   ),
-                                ),
+                                  Positioned(
+                                    bottom: 0,
+                                    left: progressInset,
+                                    right: progressInset,
+                                    child: AnimatedOpacity(
+                                      duration: _animationDuration,
+                                      curve: Curves.easeOutCubic,
+                                      opacity: buttonOpacity,
+                                      child: _MiniProgressBar(
+                                        width: defaultWidth - progressInset * 2,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -457,9 +476,22 @@ class _MiniProgressBar extends StatefulWidget {
 
 class _MiniProgressBarState extends State<_MiniProgressBar> {
   double? _dragValueMs;
+  String? _dragTrackId;
   bool _isDragging = false;
   Timer? _commitTimer;
   Timer? _dragEndTimer;
+
+  /// Drops the held drag value (500 ms after a seek). Never mid-drag, so a
+  /// late timer cannot yank the thumb out from under the finger.
+  void _clearHeldValue() {
+    _dragEndTimer?.cancel();
+    if (mounted && !_isDragging && _dragValueMs != null) {
+      setState(() {
+        _dragValueMs = null;
+        _dragTrackId = null;
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -476,6 +508,14 @@ class _MiniProgressBarState extends State<_MiniProgressBar> {
       child: SignalBuilder(
         builder: (context) {
           final progress = trackProgressSignal();
+          final trackId = currentTrackIdSignal();
+          // A held drag value anchored to a track that has since changed is
+          // stale — drop it so the new track's live position takes over.
+          if (_dragValueMs != null && !_isDragging && trackId != _dragTrackId) {
+            WidgetsBinding.instance.addPostFrameCallback(
+              (_) => _clearHeldValue(),
+            );
+          }
           final duration = progress.durationMs;
           final position = progress.positionMs;
 
@@ -507,13 +547,17 @@ class _MiniProgressBarState extends State<_MiniProgressBar> {
                       _commitTimer?.cancel();
                       _dragEndTimer?.cancel();
                       _isDragging = true;
-                      setState(() => _dragValueMs = val);
+                      setState(() {
+                        _dragValueMs = val;
+                        _dragTrackId = currentTrackIdSignal.peek();
+                      });
                     },
                     onChanged: (val) {
                       setState(() => _dragValueMs = val);
                     },
                     onChangeEnd: (val) {
                       _isDragging = false;
+                      _dragTrackId = currentTrackIdSignal.peek();
                       // Keep the freshest held value: M3ESlider passes
                       // widget.value here, which can be one frame stale — a
                       // fast press+release completes within a single frame, so
@@ -539,9 +583,7 @@ class _MiniProgressBarState extends State<_MiniProgressBar> {
                         _dragEndTimer?.cancel();
                         _dragEndTimer = Timer(
                           const Duration(milliseconds: 500),
-                          () {
-                            if (mounted) setState(() => _dragValueMs = null);
-                          },
+                          _clearHeldValue,
                         );
                       });
                     },

@@ -14,8 +14,9 @@ final FutureSignal<List<StationCategoryDto>> waveStationsSignal =
 
 class WaveController {
   static Future<void> playStation(String seed) async {
-    await runRustAction((ctx) => ctx.startWaveStation(seed: seed));
-    setSection(AppSection.home);
+    if (await runRustAction((ctx) => ctx.startWaveStation(seed: seed))) {
+      setSection(AppSection.home);
+    }
   }
 
   /// Toggle is fully owned by Rust (`toggle_wave_station`): the UI only
@@ -27,8 +28,9 @@ class WaveController {
   /// "My wave": keeps current seeds, falling back to the built-in default
   /// when empty. Fully owned by Rust ([startMyWave]).
   static Future<void> startMyWave() async {
-    await runRustAction((ctx) => ctx.startMyWave());
-    setSection(AppSection.home);
+    if (await runRustAction((ctx) => ctx.startMyWave())) {
+      setSection(AppSection.home);
+    }
   }
 
   /// Reset to the default wave with a single Rust call.

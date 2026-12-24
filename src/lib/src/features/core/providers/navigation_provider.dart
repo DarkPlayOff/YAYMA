@@ -37,13 +37,13 @@ class NavState {
 
 /// List of root sections (tabs). Android has no home tab: its full player
 /// replaced the desktop home screen.
-final List<AppSection> rootSections = [
+final List<AppSection> rootSections = List.unmodifiable([
   if (!Platform.isAndroid) AppSection.home,
   AppSection.search,
   AppSection.liked,
   AppSection.playlists,
   AppSection.account,
-];
+]);
 
 /// Currently active root tab
 final FlutterSignal<AppSection> currentRootSignal = signal<AppSection>(
@@ -85,6 +85,20 @@ final FlutterComputed<NavState> currentNavStateSignal = computed(
   options: const ComputedOptions(name: 'currentNavStateSignal'),
 );
 
+/// Pops back to [next] if it is already in [stack], otherwise pushes it.
+/// Always returns a new unmodifiable list.
+List<NavState> pushOrPopTo(List<NavState> stack, NavState next) {
+  final existingIndex = stack.indexOf(next);
+  return List.unmodifiable(
+    existingIndex >= 0 ? stack.sublist(0, existingIndex + 1) : [...stack, next],
+  );
+}
+
+/// Drops the top entry; no-op when [stack] has at most the root entry.
+List<NavState> popStackTop(List<NavState> stack) => List.unmodifiable(
+  stack.length <= 1 ? stack : stack.sublist(0, stack.length - 1),
+);
+
 /// Navigates to a new page
 void navigateTo(AppSection section, [String? id]) {
   final newState = NavState(section, id);
@@ -121,14 +135,7 @@ void navigateTo(AppSection section, [String? id]) {
   // Navigating to a screen that is already in this stack (artist -> album ->
   // artist) pops back to it instead of pushing a duplicate that can never be
   // reached again.
-  final existingIndex = currentStack.indexOf(newState);
-  if (existingIndex >= 0) {
-    newStacks[activeRoot] = List.unmodifiable(
-      currentStack.sublist(0, existingIndex + 1),
-    );
-  } else {
-    newStacks[activeRoot] = List.unmodifiable([...currentStack, newState]);
-  }
+  newStacks[activeRoot] = pushOrPopTo(currentStack, newState);
   rootStacksSignal.value = newStacks;
 }
 
@@ -152,9 +159,7 @@ void goBack() {
   final newStacks = Map<AppSection, List<NavState>>.from(
     rootStacksSignal.value,
   );
-  newStacks[activeRoot] = List.unmodifiable(
-    currentStack.sublist(0, currentStack.length - 1),
-  );
+  newStacks[activeRoot] = popStackTop(currentStack);
   rootStacksSignal.value = newStacks;
 }
 

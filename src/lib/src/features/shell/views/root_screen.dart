@@ -7,10 +7,10 @@ import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/auth/views/auth/auth_screens.dart';
 import 'package:yayma/src/features/core/services/app_logger.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
+import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 import 'package:yayma/src/features/settings/services/update_service.dart';
 import 'package:yayma/src/features/settings/views/update_dialog.dart';
-import 'package:yayma/src/features/shell/views/layout.dart';
+import 'package:yayma/src/features/shell/views/app_shell.dart';
 
 class RootScreen extends StatefulWidget {
   const RootScreen({super.key});
