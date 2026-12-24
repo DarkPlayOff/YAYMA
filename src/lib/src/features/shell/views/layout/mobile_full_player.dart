@@ -13,7 +13,7 @@ import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
-import 'package:yayma/src/features/core/views/widgets/morphing_play_button.dart';
+import 'package:yayma/src/features/core/views/widgets/play_pause_button.dart';
 import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
@@ -1729,7 +1729,7 @@ class _FullPlayerControls extends StatelessWidget {
               icon: Icon(Icons.skip_previous_rounded, color: onSurface),
               onPressed: roomLocked ? null : PlaybackController.prev,
             ),
-            MorphingPlayPauseButton(
+            PlayPauseButton(
               isPlaying: isPlaying,
               isBuffering: showBuffering,
               size: 76,

@@ -27,7 +27,7 @@ class _AudioSettingsDialogState extends State<AudioSettingsDialog> {
         final cs = Theme.of(context).colorScheme;
         final tabs = [
           const Tab(text: 'Эквалайзер'),
-          const Tab(text: 'Эффекты (DSP)'),
+          const Tab(text: 'Эффекты'),
         ];
 
         if (widget.bottomSheet) {
@@ -384,38 +384,18 @@ class _EqualizerView extends StatelessWidget {
   ) {
     final cs = Theme.of(context).colorScheme;
     final gain = band.gainDb.clamp(-12.0, 12.0);
-    final isNeutral = gain.abs() < 0.05;
 
     return Column(
       children: [
         SizedBox(
           height: _gainBlockHeight,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: isNeutral
-                    ? Theme.of(
-                        context,
-                      ).colorScheme.onSurface.withValues(alpha: 0.05)
-                    : accent.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                '${gain > 0 ? '+' : ''}${gain.toStringAsFixed(1)}',
-                style: TextStyle(
-                  fontSize: 9,
-                  color: isNeutral
-                      ? Theme.of(
-                          context,
-                        ).colorScheme.onSurfaceVariant.withValues(alpha: 0.7)
-                      : accent,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
+          child: _EqGainLabel(
+            key: ValueKey(band.index),
+            gain: gain,
+            accent: accent,
+            enabled: enabled,
+            onChanged: (val) =>
+                unawaited(PlaybackController.setEqualizerBand(band.index, val)),
           ),
         ),
         Expanded(
@@ -482,6 +462,148 @@ class _EqualizerView extends StatelessWidget {
       return '${(freq / 1000).toStringAsFixed(freq % 1000 == 0 ? 0 : 1)}к';
     }
     return '${freq.toInt()}';
+  }
+}
+
+class _EqGainLabel extends StatefulWidget {
+  final double gain;
+  final Color accent;
+  final bool enabled;
+  final ValueChanged<double> onChanged;
+
+  const _EqGainLabel({
+    super.key,
+    required this.gain,
+    required this.accent,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  @override
+  State<_EqGainLabel> createState() => _EqGainLabelState();
+}
+
+class _EqGainLabelState extends State<_EqGainLabel> {
+  bool _editing = false;
+  final _controller = TextEditingController();
+  final _focusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(_onFocusLost);
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_onFocusLost);
+    _focusNode.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onFocusLost() {
+    if (!_focusNode.hasFocus) _commit();
+  }
+
+  void _startEditing() {
+    if (!widget.enabled || _editing) return;
+    _controller.text = widget.gain.toStringAsFixed(1);
+    _controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _controller.text.length,
+    );
+    setState(() => _editing = true);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _focusNode.requestFocus(),
+    );
+  }
+
+  void _commit() {
+    if (!_editing) return;
+    var text = _controller.text.trim();
+    if (text.endsWith('дБ')) {
+      text = text.substring(0, text.length - 2).trim();
+    }
+    final parsed = double.tryParse(text.replaceAll(',', '.'));
+    setState(() => _editing = false);
+    _focusNode.unfocus();
+    if (parsed != null && parsed.isFinite) {
+      widget.onChanged(parsed.clamp(-12, 12));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = widget.accent;
+    final cs = Theme.of(context).colorScheme;
+    final gain = widget.gain.clamp(-12.0, 12.0);
+    final isNeutral = gain.abs() < 0.05;
+
+    if (_editing) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: Container(
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          decoration: BoxDecoration(
+            color: cs.onSurface.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: accent.withValues(alpha: 0.4)),
+          ),
+          child: TextField(
+            controller: _controller,
+            focusNode: _focusNode,
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: true,
+              signed: true,
+            ),
+            textInputAction: TextInputAction.done,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 10,
+              color: accent,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+            decoration: const InputDecoration(
+              isDense: true,
+              border: InputBorder.none,
+              contentPadding: EdgeInsets.zero,
+            ),
+            onSubmitted: (_) => _commit(),
+          ),
+        ),
+      );
+    }
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _startEditing,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: isNeutral
+                ? cs.onSurface.withValues(alpha: 0.05)
+                : accent.withValues(alpha: 0.18),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            '${gain > 0 ? '+' : ''}${gain.toStringAsFixed(1)}',
+            style: TextStyle(
+              fontSize: 9,
+              color: isNeutral
+                  ? cs.onSurfaceVariant.withValues(alpha: 0.7)
+                  : accent,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -700,7 +822,7 @@ class _EffectCardState extends State<_EffectCard> {
   }
 }
 
-class _EffectParamRow extends StatelessWidget {
+class _EffectParamRow extends StatefulWidget {
   final EffectParamDto param;
   final Color accent;
   final bool enabled;
@@ -714,9 +836,71 @@ class _EffectParamRow extends StatelessWidget {
   });
 
   @override
+  State<_EffectParamRow> createState() => _EffectParamRowState();
+}
+
+class _EffectParamRowState extends State<_EffectParamRow> {
+  bool _editing = false;
+  final _controller = TextEditingController();
+  final _focusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(_onFocusLost);
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_onFocusLost);
+    _focusNode.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onFocusLost() {
+    if (!_focusNode.hasFocus) _commit();
+  }
+
+  void _startEditing() {
+    if (!widget.enabled || _editing) return;
+    _controller.text = widget.param.value.toStringAsFixed(1);
+    _controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _controller.text.length,
+    );
+    setState(() => _editing = true);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _focusNode.requestFocus(),
+    );
+  }
+
+  void _commit() {
+    if (!_editing) return;
+    var text = _controller.text.trim();
+    final unit = widget.param.unit;
+    if (unit.isNotEmpty && text.endsWith(unit)) {
+      text = text.substring(0, text.length - unit.length).trim();
+    }
+    final parsed = double.tryParse(text.replaceAll(',', '.'));
+    setState(() => _editing = false);
+    _focusNode.unfocus();
+    if (parsed != null && parsed.isFinite) {
+      widget.onChanged(parsed.clamp(widget.param.min, widget.param.max));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final param = widget.param;
+    final accent = widget.accent;
+    final enabled = widget.enabled;
+    final onChanged = widget.onChanged;
     final cs = Theme.of(context).colorScheme;
     final isDefault = (param.value - param.defaultValue).abs() < 0.001;
+    // No divisions on purpose: M3ESlider paints one tick per division per
+    // frame (notch Center would be 9980), tanking FPS. Continuous is fine —
+    // Rust clamps without step-snapping and the label shows 0.1 precision.
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
@@ -738,9 +922,6 @@ class _EffectParamRow extends StatelessWidget {
               value: param.value.clamp(param.min, param.max),
               min: param.min,
               max: param.max,
-              divisions: param.step > 0
-                  ? ((param.max - param.min) / param.step).toInt()
-                  : null,
               enabled: enabled,
               decoration: M3ESliderDecoration(
                 colors: M3ESliderColors(
@@ -774,30 +955,79 @@ class _EffectParamRow extends StatelessWidget {
               onChanged: enabled ? onChanged : null,
             ),
           ),
-          SizedBox(
-            width: 56,
-            child: Container(
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: isDefault
-                    ? cs.onSurface.withValues(alpha: 0.05)
-                    : accent.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                '${param.value.toStringAsFixed(1)}${param.unit}',
-                style: TextStyle(
-                  fontSize: 10,
-                  color: isDefault
-                      ? cs.onSurface.withValues(alpha: 0.38)
-                      : accent,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-              ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            alignment: Alignment.centerRight,
+            child: SizedBox(
+              width: _editing ? 88 : 56,
+              child: _editing
+                  ? Container(
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: cs.onSurface.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: accent.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: TextField(
+                        controller: _controller,
+                        focusNode: _focusNode,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                          signed: true,
+                        ),
+                        textInputAction: TextInputAction.done,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: accent,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: InputBorder.none,
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                        onSubmitted: (_) => _commit(),
+                      ),
+                    )
+                  : GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _startEditing,
+                      child: Container(
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDefault
+                              ? cs.onSurface.withValues(alpha: 0.05)
+                              : accent.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          '${param.value.toStringAsFixed(1)}${param.unit}',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: isDefault
+                                ? cs.onSurface.withValues(alpha: 0.38)
+                                : accent,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                          textAlign: TextAlign.center,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
             ),
           ),
         ],

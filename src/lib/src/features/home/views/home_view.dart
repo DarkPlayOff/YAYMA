@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
-import 'package:yayma/src/features/core/views/widgets/morphing_play_button.dart';
+import 'package:yayma/src/features/core/views/widgets/play_pause_button.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
@@ -423,7 +423,7 @@ class _HomeMainControls extends StatelessWidget {
               ),
               onPressed: () => unawaited(PlaybackController.prev()),
             ),
-            MorphingPlayPauseButton(
+            PlayPauseButton(
               isPlaying: isPlaying,
               size: 84,
               iconSize: 46,
@@ -585,7 +585,7 @@ class _HomeMainControls extends StatelessWidget {
               onPressed: () => unawaited(PlaybackController.prev()),
             ),
             SizedBox(width: small ? 16 : 24),
-            MorphingPlayPauseButton(
+            PlayPauseButton(
               isPlaying: isPlaying,
               size: small ? 56 : 72,
               iconSize: small ? 32 : 40,

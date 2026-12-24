@@ -423,13 +423,13 @@ class _QueuePanelState extends State<QueuePanel> {
           children: [
             Expanded(
               child: Text(
-                'Очередь воспроизведения',
+                'Очередь',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: cs.onSurface,
                   fontSize: 20,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w800,
                   letterSpacing: -0.5,
                 ),
               ),
@@ -482,8 +482,8 @@ class _QueuePanelState extends State<QueuePanel> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: cs.onSurfaceVariant.withValues(alpha: 0.8),
-                fontSize: 11,
+                color: cs.onSurfaceVariant.withValues(alpha: 0.85),
+                fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -667,7 +667,7 @@ class _QueueTrackRow extends StatelessWidget {
               ArtistNamesWidget(
                 artists: track.artists,
                 fontSize: 13,
-                color: cs.onSurfaceVariant,
+                color: cs.onSurfaceVariant.withValues(alpha: 0.8),
                 maxLines: 1,
               ),
             ],
@@ -689,7 +689,7 @@ class _QueueTrackRow extends StatelessWidget {
             icon: Icon(
               Icons.close_rounded,
               size: 18,
-              color: cs.onSurfaceVariant,
+              color: cs.onSurfaceVariant.withValues(alpha: 0.65),
             ),
             onPressed:
                 onRemove ??
@@ -703,25 +703,35 @@ class _QueueTrackRow extends StatelessWidget {
 
     if (isCurrent) {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(color: cs.primary.withValues(alpha: 0.08)),
+        margin: const EdgeInsets.symmetric(horizontal: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: cs.primary.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(AppRadius.md),
+        ),
         child: row,
       );
     }
     // Local Material: ink must paint inside the row. On the dialog's Material
     // the hover highlight of a row at the list edge is clipped to the dialog
     // instead of the viewport, so it spills over the panel's actions.
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: readOnly || absoluteIndex == null
-            ? null
-            : () => unawaited(
-                PlaybackController.jumpToQueueIndex(absoluteIndex!),
-              ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: row,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          onTap: readOnly || absoluteIndex == null
+              ? null
+              : () => unawaited(
+                  PlaybackController.jumpToQueueIndex(absoluteIndex!),
+                ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: row,
+          ),
         ),
       ),
     );
