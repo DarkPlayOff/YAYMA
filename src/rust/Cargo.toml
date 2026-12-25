@@ -13,7 +13,7 @@ crate-type = ["cdylib", "staticlib"]
 # Core
 yandex-music = { git = "https://github.com/DarkPlayOff/yandex-music-rs", branch = "master" }
 flutter_rust_bridge = { version = "=2.13.0" }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "fs"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "fs"] }
 reqwest = { version = "0.13.5", default-features = false, features = [
   "rustls",
   "brotli",
@@ -38,48 +38,51 @@ rodio = { version = "0.23.0", default-features = false, features = [
 ] }
 
 
-chrono = { version = "0.4.45", features = ["serde"] }
-serde = { version = "1.0.229", features = ["derive"] }
+chrono = { version = "0.4.46", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
 
 # Logging
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 directories = "6.0.0"
 
 # Utilities
 flume = { version = "0.12.0", default-features = false, features = ["async"] }
 fastrand = "2.5.0"
 crossbeam-channel = "0.5.17"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 futures = "0.3.34"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 yayma-rooms-protocol = { path = "../../rooms-protocol" }
 
 im = "15.1.0"
 arc-swap = "1.9.5"
-rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 
 
-parking_lot = "0.13"
+parking_lot = "0.13.0"
 foldhash = "0.2.0"
-lofty = "0.25.1"
-bytes = "1.12.1"
-regex = "1.13.1"
-quick-xml = "0.42.0"
+lofty = "0.26.0"
+bytes = "1.12.2"
+regex = "1.13.2"
+quick-xml = "0.43.0"
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
   "connect",
   "rustls-tls-webpki-roots",
 ] }
 [target.'cfg(not(target_os = "android"))'.dependencies]
-discord-rich-presence = "1.1.0"
-wayclip-global-hotkey = "0.7"
+discord-rich-presence = "1.2.0"
+wayclip-global-hotkey = "0.7.0"
 souvlaki = "0.9.3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62.2", features = [
+windows = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
     "Win32_UI_Controls",
     "Win32_System_Com",
     "Win32_Graphics_Dwm",
@@ -106,7 +109,7 @@ cpal = { version = "0.18.2", features = ["pulseaudio"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 rustls-platform-verifier = { version = "0.7.1", features = ["jni"] }
-jni = "0.22"
+jni = "0.22.5"
 ndk-context = "0.1.1"
 
 [dev-dependencies]

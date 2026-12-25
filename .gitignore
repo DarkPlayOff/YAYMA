@@ -79,3 +79,4 @@ src/lib/src/rust/lib.dart
 context/
 rooms-backend/target/
 rooms-backend/node_modules/
+rooms-protocol/target/
