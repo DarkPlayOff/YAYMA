@@ -19,7 +19,9 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace = "io.github.darkplayoff.yayma"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    // Pinned to the NDK preinstalled on ubuntu-24.04 runners; flutter.ndkVersion
+    // (28.x) is not included in the image, so AGP downloaded it on every run.
+    ndkVersion = "30.0.16248370"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21

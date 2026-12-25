@@ -22,26 +22,26 @@ jobs:
       - name: System Init
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libsoup-3.0-dev libwebkit2gtk-4.1-dev libasound2-dev libkeybinder-3.0-dev curl git unzip clang lld libclang-dev libayatana-appindicator3-dev libdbus-1-dev
+          # build-essential/cmake/ninja/pkg-config/curl/git/unzip are preinstalled
+          # on the runner image; only the missing -dev libraries are fetched.
+          sudo apt-get install -y --no-install-recommends clang lld libgtk-3-dev libsecret-1-dev libsoup-3.0-dev libwebkit2gtk-4.1-dev libasound2-dev libkeybinder-3.0-dev libayatana-appindicator3-dev libdbus-1-dev
 
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
-
-      - name: Setup Rust Cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "src/rust"
 
       - name: Cache Rust Target
         uses: actions/cache@v4
         with:
           # Cargo writes to the FRB native-assets build dir, not src/rust/target.
+          # Registry/git sources cached alongside so artifacts pass fingerprints.
           path: |
             src/.dart_tool/hooks_runner/*/*/target
             ${{ runner.temp }}/frb_native_assets_*
-          key: ${{ runner.os }}-linux-debug-target-${{ hashFiles('src/rust/Cargo.lock', 'src/rust/rust-toolchain.toml') }}
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-linux-target-${{ hashFiles('src/rust/Cargo.lock', 'src/rust/rust-toolchain.toml') }}
           restore-keys: |
-            ${{ runner.os }}-linux-debug-target-
+            ${{ runner.os }}-linux-target-
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -50,19 +50,24 @@ jobs:
           cache: true
           pub-cache: true
 
+      # Pub get overlaps the bridge generation wait inside Restore Bridge.
+      - name: Pub Get
+        working-directory: ./src
+        run: |
+          flutter config --no-analytics
+          flutter pub get
+
       - name: Restore Bridge
         uses: ./.github/actions/restore-bridge
 
       - name: Build
         working-directory: ./src
         run: |
-          flutter config --no-analytics
-          flutter pub get
           flutter build linux --debug
 
       - name: Archive
         run: |
-          tar -czvf linux_debug.tar.gz -C src/build/linux/x64/debug/bundle/ .
+          tar -I 'gzip -1' -cvf linux_debug.tar.gz -C src/build/linux/x64/debug/bundle/ .
 
       - name: Upload
         uses: actions/upload-artifact@v4
@@ -86,27 +91,27 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
 
-      - name: Setup Rust Cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "src/rust"
-
       - name: Cache Rust Target
         uses: actions/cache@v4
         with:
           # Cargo writes to the FRB native-assets build dir, not src/rust/target.
+          # Registry/git sources cached alongside so artifacts pass fingerprints.
           path: |
             src/.dart_tool/hooks_runner/*/*/target
             ${{ runner.temp }}/frb_native_assets_*
-          key: ${{ runner.os }}-windows-debug-target-${{ hashFiles('src/rust/Cargo.lock', 'src/rust/rust-toolchain.toml') }}
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-windows-target-${{ hashFiles('src/rust/Cargo.lock', 'src/rust/rust-toolchain.toml') }}
           restore-keys: |
-            ${{ runner.os }}-windows-debug-target-
+            ${{ runner.os }}-windows-target-
 
       # windows-latest no longer ships unzip (actions/runner-images#15504);
-      # flutter-action's setup.sh needs it to unpack the SDK.
-      - name: Install unzip for Flutter setup
+      # flutter-action's setup.sh needs it to unpack the SDK. Git for Windows
+      # already ships unzip.exe, so just put it on PATH.
+      - name: Add Git unzip to PATH
         shell: pwsh
-        run: if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) { choco install unzip --no-progress -y }
+        run: |
+          "$env:ProgramFiles\Git\usr\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -115,14 +120,19 @@ jobs:
           cache: true
           pub-cache: true
 
+      # Pub get overlaps the bridge generation wait inside Restore Bridge.
+      - name: Pub Get
+        working-directory: ./src
+        run: |
+          flutter config --no-analytics
+          flutter pub get
+
       - name: Restore Bridge
         uses: ./.github/actions/restore-bridge
 
       - name: Build
         working-directory: ./src
         run: |
-          flutter config --no-analytics
-          flutter pub get
           flutter build windows --debug
         shell: powershell
 

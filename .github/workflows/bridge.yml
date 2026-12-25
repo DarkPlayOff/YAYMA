@@ -55,7 +55,7 @@ jobs:
           if [ ! -f "$HOME/.cargo/bin/cargo-binstall" ]; then
             curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash
           fi
-          cargo binstall "flutter_rust_bridge_codegen@$FRB_VERSION" -y || cargo install flutter_rust_bridge_codegen --version "$FRB_VERSION" --locked
+          cargo binstall "flutter_rust_bridge_codegen@$FRB_VERSION" -y
           cargo binstall -y cargo-expand
 
       - name: Setup Flutter
