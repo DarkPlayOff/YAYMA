@@ -275,6 +275,23 @@ jobs:
       - name: Restore Bridge
         uses: ./.github/actions/restore-bridge
 
+      # Several plugins pin ndkVersion = flutter.ndkVersion (28.x) in their own
+      # build.gradle, which the runner image does not ship; force the
+      # preinstalled NDK 30 for every module so AGP downloads nothing.
+      - name: Force preinstalled NDK for all modules
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/force-ndk.gradle <<'EOF'
+          allprojects {
+              afterEvaluate {
+                  def androidExt = extensions.findByName('android')
+                  if (androidExt != null && androidExt.hasProperty('ndkVersion')) {
+                      androidExt.ndkVersion = '30.0.16248370'
+                  }
+              }
+          }
+          EOF
+
       - name: Build
         working-directory: ./src
         run: |
