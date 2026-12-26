@@ -679,6 +679,10 @@ impl QueueManager {
             // The cursor row starts replaying now: a pending remove-debt
             // (advance_in_place) is paid.
             self.advance_in_place = false;
+            // Re-arm the prewarm for the *next* replay: this replay's
+            // session was just consumed (or never built), and without
+            // this every later replay starts cold.
+            self.update_prefetch_interest();
             return self.signals.queue().get(self.signals.index()).cloned();
         }
 
@@ -1346,6 +1350,10 @@ impl QueueManager {
 
     pub fn set_repeat_mode(&mut self, mode: RepeatMode) {
         self.signals.set_repeat_mode(mode);
+        // The preheat target depends on the mode (repeat-single replays
+        // the current track); retarget the prewarm now instead of at the
+        // next queue mutation.
+        self.update_prefetch_interest();
     }
 
     pub fn toggle_repeat_mode(&mut self) -> RepeatMode {

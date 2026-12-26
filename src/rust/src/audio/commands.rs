@@ -84,7 +84,12 @@ pub enum AudioMessage {
 
     // Internal/Other
     ReloadCurrentTrack,
-    TrackEnded,
+    /// Natural end reported by the monitor, stamped with the playback
+    /// generation at send time. A stamp that no longer matches means the
+    /// actor stalled (device recreate, wave fetch) while the track ended
+    /// and a newer advance/reload already handled the boundary — the
+    /// handler drops it instead of advancing a second time.
+    TrackEnded(u64),
     /// Monitor request (throttled): with the current track nearing its end,
     /// park the prewarmed next session on the second engine player so the
     /// boundary swap is seamless.

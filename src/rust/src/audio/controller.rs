@@ -297,7 +297,9 @@ impl AudioController {
                         stream_error_retries.store(0, Ordering::SeqCst);
                         signals.set_playing(false);
                         signals.is_stopped.set(true);
-                        let _ = tx.try_send(AudioMessage::TrackEnded);
+                        let _ = tx.try_send(AudioMessage::TrackEnded(
+                            controller.playback_generation(),
+                        ));
                         continue;
                     }
                     empty_since = None;
@@ -425,6 +427,12 @@ impl AudioController {
         self.engine.is_empty()
     }
 
+    /// Current playback generation, stamped onto monitor reports so a
+    /// stale `TrackEnded` queued behind a long actor stall can be dropped.
+    pub fn playback_generation(&self) -> u64 {
+        self.playback_generation.load(Ordering::SeqCst)
+    }
+
     /// Arms the gapless preheat for `next` (the queue's peeked successor).
     /// Never blocks on the network: adopts the prewarm session only when it
     /// is already built — the monitor re-requests on later ticks otherwise.
@@ -443,6 +451,11 @@ impl AudioController {
             return;
         }
         let Some(prepared) = self.stream_manager.adopt_prewarmed(&next.id) else {
+            // Not ready (still building, or the one prewarm attempt failed
+            // and left the cache): (re)start the build instead of only
+            // retrying the adopt — the monitor's 1 s retry then has a
+            // session to adopt. `prewarm` dedups in-flight builds.
+            self.stream_manager.prewarm(next);
             return;
         };
         let generation = self.playback_generation.load(Ordering::SeqCst);

@@ -683,8 +683,14 @@ impl AudioSystem {
                     self.report_track_start(&prev_track, Duration::ZERO, false);
                 }
             }
-            AudioMessage::TrackEnded => {
-                self.on_track_ended().await;
+            AudioMessage::TrackEnded(generation) => {
+                // Stale report: the actor stalled past the track end and a
+                // reload/advance already handled the boundary meanwhile.
+                if generation == self.controller.playback_generation() {
+                    self.on_track_ended().await;
+                } else {
+                    tracing::debug!(generation, "track_ended_dropped_stale");
+                }
             }
             AudioMessage::PreheatNext => {
                 // Re-peeking keeps a stale request after a skip or queue edit
@@ -816,33 +822,52 @@ impl AudioSystem {
                 self.load_context(ctx, tracks, index).await;
             }
             AudioMessage::QueueTrack(track) => self.queue.queue_track(track),
-            AudioMessage::RemoveFromQueue(idx) => self.queue.remove_track(idx),
-            AudioMessage::ClearQueue => self.queue.clear(),
-            AudioMessage::ReorderQueue(from, to) => self.queue.reorder(from, to),
+            // Queue edits can change which track follows the current one;
+            // a preheat parked for the old successor would only miss at
+            // the boundary and fall back to a cold start. Drop it — the
+            // monitor re-arms for the real successor within a tick.
+            AudioMessage::RemoveFromQueue(idx) => {
+                self.controller.drop_preheat();
+                self.queue.remove_track(idx);
+            }
+            AudioMessage::ClearQueue => {
+                self.controller.drop_preheat();
+                self.queue.clear();
+            }
+            AudioMessage::ReorderQueue(from, to) => {
+                self.controller.drop_preheat();
+                self.queue.reorder(from, to);
+            }
             AudioMessage::PlayQueueIndex(index) => self.play_queue_index(index).await,
             // The wave queue is owned by the rotor session: shuffle/repeat
             // would desync it from the server-side track stream, so both are
             // disabled in a wave context (desktop-client parity).
             AudioMessage::SetRepeatMode(mode) => {
                 if !self.queue.in_wave() && !self.queue.in_room() {
+                    // Repeat changes the successor (single = replay): the
+                    // parked preheat targets the old one.
+                    self.controller.drop_preheat();
                     self.queue.set_repeat_mode(mode);
                     self.persist_setting("repeat_mode", &repeat_mode_key(mode));
                 }
             }
             AudioMessage::SetShuffle(enabled) => {
                 if !self.queue.in_wave() && !self.queue.in_room() {
+                    self.controller.drop_preheat();
                     self.queue.set_shuffle(enabled);
                     self.persist_setting("shuffle_enabled", &enabled);
                 }
             }
             AudioMessage::ToggleShuffle => {
                 if !self.queue.in_wave() && !self.queue.in_room() {
+                    self.controller.drop_preheat();
                     let enabled = self.queue.toggle_shuffle();
                     self.persist_setting("shuffle_enabled", &enabled);
                 }
             }
             AudioMessage::ToggleRepeatMode => {
                 if !self.queue.in_wave() && !self.queue.in_room() {
+                    self.controller.drop_preheat();
                     let mode = self.queue.toggle_repeat_mode();
                     self.persist_setting("repeat_mode", &repeat_mode_key(mode));
                 }
@@ -974,6 +999,9 @@ impl AudioSystem {
                         // The current track keeps playing — no advance.
                         let batch = self.queue.wave_batch_for_id(&track_id);
                         self.send_wave_feedback("dislike", Some(track_id), batch, None);
+                        // The refresh truncates the upcoming window; a
+                        // parked preheat may target a dropped track.
+                        self.controller.drop_preheat();
                         self.queue.refresh_wave_queue();
                     }
                 }
@@ -988,6 +1016,7 @@ impl AudioSystem {
                     } else {
                         let batch = self.queue.wave_batch_for_id(&track_id);
                         self.send_wave_feedback("undislike", Some(track_id), batch, None);
+                        self.controller.drop_preheat();
                         self.queue.refresh_wave_queue();
                     }
                 }
@@ -1000,7 +1029,11 @@ impl AudioSystem {
                 // so the unified advance promotes with an overlap, then clear
                 // it whatever the advance decided (a queue mismatch falls
                 // back to the cold path without a stale marker).
-                if self.controller.can_begin_crossfade() {
+                // The has_preheat half of the guard lives here, not only in
+                // the monitor: copies queued while the actor lagged must
+                // not advance again after the first one already promoted
+                // (or fell back cold) — each surviving copy is one skip.
+                if self.controller.can_begin_crossfade() && self.controller.has_preheat() {
                     self.controller.request_crossfade();
                     self.advance_queue(AdvanceReason::TrackEnded).await;
                     self.controller.clear_crossfade_request();
