@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:path_provider/path_provider.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/app/audio_handler.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
@@ -40,7 +40,7 @@ class AppInit {
 
       unawaited(UpdateService.cleanupDownloadedApk());
 
-      if (Platform.isAndroid) {
+      if (AppPlatform.supportsAudioService) {
         await _initAudioService();
       }
 

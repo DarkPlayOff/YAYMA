@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/views/widgets/app_context_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
@@ -82,7 +82,7 @@ class CommonQualitySelector extends SignalWidget {
           const AppContextMenuItem<dynamic>.separator(),
           // Linux routing belongs to the sound server (pavucontrol, GNOME/KDE
           // settings); the picker would only offer the default, so hide it.
-          if (!Platform.isLinux)
+          if (!AppPlatform.isLinux)
             AppContextMenuItem(
               label: 'Устройство вывода',
               icon: Icons.speaker_group_rounded,
@@ -133,7 +133,7 @@ class CommonQualitySelector extends SignalWidget {
             } else if (val == 'eq') {
               unawaited(refreshEqualizer());
               unawaited(refreshAudioEffects());
-              if (Platform.isAndroid) {
+              if (AppPlatform.isMobile) {
                 unawaited(
                   showAppBottomSheet<void>(
                     context: context,

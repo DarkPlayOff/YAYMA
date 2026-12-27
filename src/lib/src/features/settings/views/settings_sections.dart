@@ -20,7 +20,7 @@ extension _SettingsSections on _SettingsViewState {
       const _SectionTitle(title: 'Визуальные эффекты'),
       const SizedBox(height: 20),
       // Android has no background shader, so its settings are hidden.
-      if (!Platform.isAndroid) ...[
+      if (!AppPlatform.isMobile) ...[
         SignalBuilder(
           builder: (context) {
             final enabled = vibeVisibleSignal.value;

@@ -6,6 +6,7 @@ import 'dart:ui';
 import 'package:path_provider/path_provider.dart';
 import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:yayma/src/app/app_platform.dart';
 
 /// Persists desktop window position, size and maximized state across restarts.
 /// Restore is validated against the currently connected displays: if the
@@ -74,7 +75,8 @@ class WindowPlacement {
 
   /// True on Wayland, where the compositor ignores absolute positioning.
   static bool get isWayland =>
-      Platform.isLinux && Platform.environment.containsKey('WAYLAND_DISPLAY');
+      AppPlatform.isLinux &&
+      Platform.environment.containsKey('WAYLAND_DISPLAY');
 
   /// Start auto-saving on move/resize/maximize. Call once after the window
   /// is shown; safe to call multiple times.

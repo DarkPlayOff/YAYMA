@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
@@ -426,7 +426,7 @@ class _VolumeAndQuality extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showVolume = !Platform.isAndroid;
+    final showVolume = !AppPlatform.isMobile;
 
     return FittedBox(
       fit: BoxFit.scaleDown,

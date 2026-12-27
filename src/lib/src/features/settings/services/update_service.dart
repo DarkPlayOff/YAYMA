@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/services/app_logger.dart';
 import 'package:yayma/src/rust/api/updates.dart' as updates;
 import 'package:yayma/src/rust_models.dart' show AppUpdateInfoDto;
@@ -48,7 +49,7 @@ class UpdateService {
 
   /// ABIs supported by the device, most preferred first.
   static Future<List<String>> _supportedAbis() async {
-    if (!Platform.isAndroid) return const [];
+    if (!AppPlatform.supportsSelfUpdate) return const [];
     try {
       final abis = await _updaterChannel.invokeMethod<List<Object?>>(
         'getSupportedAbis',
@@ -61,7 +62,7 @@ class UpdateService {
 
   /// Whether the app is allowed to install packages (Android only).
   static Future<bool> canInstallPackages() async {
-    if (!Platform.isAndroid) return false;
+    if (!AppPlatform.supportsSelfUpdate) return false;
     try {
       return await _updaterChannel.invokeMethod<bool>('canInstallPackages') ??
           false;
@@ -73,7 +74,7 @@ class UpdateService {
   /// Opens the system "install unknown apps" settings for this package so the
   /// user can grant the install permission.
   static Future<void> requestInstallPermission() async {
-    if (!Platform.isAndroid) return;
+    if (!AppPlatform.supportsSelfUpdate) return;
     try {
       await _updaterChannel.invokeMethod<void>('requestInstallPermission');
     } on Object {

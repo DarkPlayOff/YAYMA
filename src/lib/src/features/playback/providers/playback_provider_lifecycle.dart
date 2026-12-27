@@ -70,9 +70,9 @@ Future<void> _initPlaybackUnsafe() async {
   final ctx = appContextSignal.value;
   if (ctx == null) return;
 
-  // The Android UI has no wave shader, so keep Rust from computing ticks
+  // The mobile UI has no wave shader, so keep Rust from computing ticks
   // for a frame nobody draws.
-  if (Platform.isAndroid) {
+  if (AppPlatform.isMobile) {
     vibeVisibleSignal.value = false;
     unawaited(ctx.setVibeAnimationEnabled(enabled: false));
   }
@@ -175,14 +175,14 @@ const _wifiLockChannel = MethodChannel('io.github.darkplayoff.yayma/wifilock');
 /// battery optimizations, so Android doesn't throttle/kill the background
 /// audio engine independently of the wake lock held during playback.
 Future<void> requestIgnoreBatteryOptimizations() async {
-  if (!Platform.isAndroid) return;
+  if (!AppPlatform.isAndroid) return;
   await _wifiLockChannel
       .invokeMethod('requestIgnoreBatteryOptimizations')
       .catchError((_) {});
 }
 
 final EffectCleanup _wifiLockEffect = effect(() {
-  if (!Platform.isAndroid) return;
+  if (!AppPlatform.isAndroid) return;
 
   final state = playerStateSignal();
   final shouldHold =

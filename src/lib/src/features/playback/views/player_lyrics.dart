@@ -2,7 +2,6 @@
 // LyricsLine.kt (github.com/MetrolistGroup/Metrolist).
 
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -12,6 +11,7 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/views/widgets/lyrics_pause_indicator.dart';
 import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 import 'package:yayma/src/features/playback/providers/lyrics_provider.dart';

@@ -10,13 +10,13 @@ use crate::{
     http::{ApiService, LikedTracksSync},
 };
 
-#[cfg(not(any(target_os = "android")))]
+#[cfg(not(mobile))]
 use crate::audio::{discord::DiscordManager, smtc::SmtcManager};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
-#[cfg(not(any(target_os = "android")))]
+#[cfg(not(mobile))]
 use tokio::sync::Mutex;
 use tokio::sync::{RwLock, mpsc};
 use yandex_music::model::track::Track;
@@ -30,12 +30,12 @@ use system_wave::WavePostAction;
 
 // Abort-on-Drop guard for detached SMTC tasks (polling loop has no
 // other shutdown signal); explicit stop via `AudioSystem::shutdown`.
-#[cfg(not(any(target_os = "android")))]
+#[cfg(not(mobile))]
 struct AbortOnDrop {
     handle: Option<tokio::task::JoinHandle<()>>,
 }
 
-#[cfg(not(any(target_os = "android")))]
+#[cfg(not(mobile))]
 impl AbortOnDrop {
     fn new(handle: tokio::task::JoinHandle<()>) -> Self {
         Self {
@@ -50,7 +50,7 @@ impl AbortOnDrop {
     }
 }
 
-#[cfg(not(any(target_os = "android")))]
+#[cfg(not(mobile))]
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.shutdown();
@@ -96,7 +96,7 @@ pub struct AudioSystem {
     /// context, and the player-level modes the room overrides while it is in
     /// charge.
     pre_room: Option<PreRoomState>,
-    #[cfg(not(any(target_os = "android")))]
+    #[cfg(not(mobile))]
     smtc_guards: Vec<AbortOnDrop>,
 }
 
@@ -182,7 +182,7 @@ impl AudioSystem {
             }
         }
 
-        #[cfg(not(any(target_os = "android")))]
+        #[cfg(not(mobile))]
         let (smtc, smtc_cmd_rx) = {
             let (smtc_cmd_tx, smtc_cmd_rx) = mpsc::unbounded_channel();
             let smtc = Arc::new(Mutex::new(SmtcManager::new(
@@ -211,18 +211,18 @@ impl AudioSystem {
             db,
             context_generation: Arc::new(AtomicU64::new(0)),
             pre_room: None,
-            #[cfg(not(any(target_os = "android")))]
+            #[cfg(not(mobile))]
             smtc_guards: Vec::new(),
         };
 
         let mut system_loop = system;
 
         // Start Discord integration
-        #[cfg(not(any(target_os = "android")))]
+        #[cfg(not(mobile))]
         DiscordManager::spawn(signals.clone(), _shutdown_rx.clone());
 
         // Background task for SMTC
-        #[cfg(not(any(target_os = "android")))]
+        #[cfg(not(mobile))]
         {
             let tx_clone = tx.clone();
             let mut rx_smtc = smtc_cmd_rx;
@@ -235,7 +235,7 @@ impl AudioSystem {
         }
 
         // Monitor signals to update SMTC
-        #[cfg(not(any(target_os = "android")))]
+        #[cfg(not(mobile))]
         {
             let smtc_clone = smtc;
             let signals_clone = signals.clone();
@@ -385,7 +385,7 @@ impl AudioSystem {
     // abort the same tasks as a backstop. Call on context teardown
     // (e.g. re-login spawns a fresh AudioSystem in-process).
     pub async fn shutdown(&mut self) {
-        #[cfg(not(any(target_os = "android")))]
+        #[cfg(not(mobile))]
         for g in &mut self.smtc_guards {
             g.shutdown();
         }

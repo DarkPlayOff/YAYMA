@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
@@ -178,10 +178,10 @@ class _AlbumViewState extends State<AlbumView> {
                   context,
                   _isDownloadingAlbum,
                 );
-                final isAndroid = Platform.isAndroid;
+                final isMobile = AppPlatform.isMobile;
 
                 final downloadAction = DownloadTargetMenu(
-                  compact: isAndroid,
+                  compact: isMobile,
                   isLoading: isDownloading,
                   onSelected: (mode) =>
                       unawaited(_downloadAlbum(albumData, mode)),
@@ -195,7 +195,7 @@ class _AlbumViewState extends State<AlbumView> {
                     artists: albumData.artists,
                     secondarySubtitle: albumData.year?.toString(),
                     coverUrl: albumData.coverUrl,
-                    actions: isAndroid
+                    actions: isMobile
                         ? [
                             Row(
                               children: [

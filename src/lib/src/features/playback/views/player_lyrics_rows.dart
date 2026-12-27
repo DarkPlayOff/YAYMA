@@ -349,7 +349,7 @@ class _GapIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (Platform.isAndroid) return _buildAndroid();
+    if (AppPlatform.isMobile) return _buildMobile();
     if (!active) return const SizedBox(height: _compactHeight);
     return SizedBox(
       height: _compactHeight,
@@ -368,7 +368,7 @@ class _GapIndicator extends StatelessWidget {
 
   /// Android full-screen: a shape the size of a text line, flush with the left
   /// edge, with the countdown drawn inside it.
-  Widget _buildAndroid() {
+  Widget _buildMobile() {
     if (!active) return const SizedBox(height: _androidHeight);
     return SizedBox(
       height: _androidHeight,

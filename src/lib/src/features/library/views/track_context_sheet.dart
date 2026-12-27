@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/theme/app_theme.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
@@ -66,7 +66,7 @@ Future<void> showTrackContextSheet<T>(
     floating: floating,
   );
 
-  if (Platform.isAndroid) {
+  if (AppPlatform.isMobile) {
     return showAppBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -305,7 +305,7 @@ Future<void> showTrackSubActionSheet<T>(
     return content;
   }
 
-  if (Platform.isAndroid) {
+  if (AppPlatform.isMobile) {
     return showAppBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -374,7 +374,7 @@ class _SheetHeaderState extends State<_SheetHeader>
     _coverScale = Tween<double>(begin: 0.9, end: 1).animate(_fade);
     // Desktop opens the menu as a floating panel: no entrance animation
     // for the cover and title there.
-    if (Platform.isAndroid) {
+    if (AppPlatform.isMobile) {
       _entrance.forward();
     } else {
       _entrance.value = 1.0;

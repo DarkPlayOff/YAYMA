@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/app_error.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
@@ -38,7 +38,7 @@ class TrackSpoofDialog extends StatefulWidget {
     required String title,
     required List<TrackArtistDto> artists,
   }) {
-    if (Platform.isAndroid) {
+    if (AppPlatform.isMobile) {
       return showAppBottomSheet<void>(
         context: context,
         showDragHandle: true,

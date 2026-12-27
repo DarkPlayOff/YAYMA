@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/app_logger.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
@@ -19,7 +19,7 @@ class UpdateDialog extends StatefulWidget {
   const UpdateDialog({this.initialInfo, this.bottomSheet = false, super.key});
 
   static void show(BuildContext context, {AppUpdateInfo? initialInfo}) {
-    if (Platform.isAndroid) {
+    if (AppPlatform.isMobile) {
       unawaited(
         showAppBottomSheet<void>(
           context: context,
@@ -398,14 +398,14 @@ class _UpdateDialogState extends State<UpdateDialog> {
                   ),
                 ),
               ),
-              if (Platform.isAndroid) ...[
+              if (AppPlatform.supportsSelfUpdate) ...[
                 const SizedBox(height: 12),
                 _buildAndroidStatus(cs),
               ],
             ],
           ),
         );
-        if (Platform.isAndroid) {
+        if (AppPlatform.supportsSelfUpdate) {
           leadingAction = _browserIconButton(cs, info.url);
           if (_downloadedPath != null) {
             actions = [

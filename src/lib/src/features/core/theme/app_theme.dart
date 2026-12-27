@@ -1,7 +1,6 @@
-import 'dart:io';
-
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yayma/src/app/app_platform.dart';
 
 /// Material Orange 500 is the stable fallback before a cover palette is ready.
 const Color defaultAccentColor = Color(0xFFFF9800);
@@ -100,13 +99,13 @@ ThemeData buildAppTheme(ColorScheme scheme) {
     dialogTheme: DialogThemeData(
       backgroundColor: surfaceOverlay(scheme.surfaceContainerHighest),
       surfaceTintColor: Colors.transparent,
-      barrierColor: Platform.isAndroid ? Colors.transparent : null,
+      barrierColor: AppPlatform.isMobile ? Colors.transparent : null,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
     ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: surfaceOverlay(scheme.surfaceContainerHighest),
       surfaceTintColor: Colors.transparent,
-      modalBarrierColor: Platform.isAndroid ? Colors.transparent : null,
+      modalBarrierColor: AppPlatform.isMobile ? Colors.transparent : null,
       modalBackgroundColor: surfaceOverlay(scheme.surfaceContainerHighest),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),

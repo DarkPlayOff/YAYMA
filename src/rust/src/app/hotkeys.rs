@@ -20,7 +20,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 use {
     crate::audio::commands::AudioMessage,
     crate::library,
@@ -34,7 +34,7 @@ use {
 
 const SETTINGS_KEY: &str = "hotkeys";
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 /// Manager command poll interval. Also the worst-case latency for WM_HOTKEY
 /// delivery on Windows (the thread must pump the win32 message queue).
 const MANAGER_POLL: Duration = Duration::from_millis(50);
@@ -107,23 +107,23 @@ fn merge_with_defaults(mut persisted: HotkeySettings) -> HotkeySettings {
 static SETTINGS: LazyLock<RwLock<HotkeySettings>> =
     LazyLock::new(|| RwLock::new(default_settings()));
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 /// Hotkey id -> action, mirroring what is currently registered. `HotKey`
 /// events carry the same id.
 static REGISTERED: LazyLock<RwLock<Vec<(u32, HotkeyAction)>>> =
     LazyLock::new(|| RwLock::new(Vec::new()));
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 enum ManagerCmd {
     Apply(Vec<HotKey>),
     Shutdown,
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 static MANAGER_TX: OnceLock<mpsc::Sender<ManagerCmd>> = OnceLock::new();
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 static CTX: RwLock<Option<AppContext>> = RwLock::new(None);
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 
 /// Load persisted settings and start the manager + event threads. Call once
@@ -135,10 +135,10 @@ static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 /// values from the database. Previously the load ran in a spawned task and
 /// the first Dart fetch could return defaults — a subsequent write would
 /// then clobber the persisted bindings with those defaults.
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 pub async fn init(_ctx: AppContext, _shutdown_rx: tokio::sync::watch::Receiver<bool>) {}
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub async fn init(ctx: AppContext, mut shutdown_rx: tokio::sync::watch::Receiver<bool>) {
     let _ = RUNTIME.set(tokio::runtime::Handle::current());
     *CTX.write() = Some(ctx.clone());
@@ -180,7 +180,7 @@ pub async fn init(ctx: AppContext, mut shutdown_rx: tokio::sync::watch::Receiver
     });
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 async fn load_settings(ctx: &AppContext) -> HotkeySettings {
     let mut db = ctx.core.db.lock().await;
     db.load_setting::<HotkeySettings>(SETTINGS_KEY)
@@ -201,7 +201,7 @@ async fn persist_settings(ctx: &AppContext, settings: &HotkeySettings) {
 pub async fn apply_settings(ctx: &AppContext, settings: HotkeySettings) {
     persist_settings(ctx, &settings).await;
     *SETTINGS.write() = settings;
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(mobile))]
     apply_current();
 }
 
@@ -216,7 +216,7 @@ pub fn default_settings_public() -> HotkeySettings {
 /// Map a Flutter `PhysicalKeyboardKey.usbHidUsage` (USB HID page << 16 | id)
 /// onto a `keyboard_types::Code` variant name. Desktop only: the in-app UI is
 /// the only key source on Android, so no global key names are needed there.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub fn key_from_usb_hid_usage(usage: u64) -> Option<String> {
     if usage >> 16 != 0x07 {
         return None;
@@ -262,12 +262,12 @@ pub fn key_from_usb_hid_usage(usage: u64) -> Option<String> {
     Some(code.to_string())
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 pub fn key_from_usb_hid_usage(_usage: u64) -> Option<String> {
     None
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn to_hotkey(binding: &HotkeyBinding) -> Option<HotKey> {
     let code = Code::from_str(&binding.key).ok()?;
     let mut modifiers = Modifiers::empty();
@@ -286,7 +286,7 @@ fn to_hotkey(binding: &HotkeyBinding) -> Option<HotKey> {
     Some(HotKey::new(Some(modifiers), code))
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn apply_current() {
     let settings = SETTINGS.read().clone();
     let registered: Vec<(u32, HotkeyAction)> = settings
@@ -313,7 +313,7 @@ fn apply_current() {
     send_apply(hotkeys);
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn send_apply(hotkeys: Vec<HotKey>) {
     if let Some(tx) = MANAGER_TX.get() {
         let _ = tx.send(ManagerCmd::Apply(hotkeys));
@@ -321,17 +321,17 @@ fn send_apply(hotkeys: Vec<HotKey>) {
 }
 
 /// Stop the manager threads. Desktop only; nothing to stop on Android.
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 pub fn shutdown() {}
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 pub fn shutdown() {
     if let Some(tx) = MANAGER_TX.get() {
         let _ = tx.send(ManagerCmd::Shutdown);
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn manager_loop(rx: mpsc::Receiver<ManagerCmd>) {
     // Identify the app to the GlobalShortcuts portal (the Wayland path reads
     // this during D-Bus registration); without it the crate falls back to a
@@ -399,7 +399,7 @@ fn pump_win32_messages() {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn event_loop() {
     let receiver = GlobalHotKeyEvent::receiver();
     while let Ok(event) = receiver.recv() {
@@ -418,7 +418,7 @@ fn event_loop() {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn dispatch_action(action: HotkeyAction) {
     let Some(ctx) = CTX.read().clone() else {
         return;
@@ -456,7 +456,7 @@ fn dispatch_action(action: HotkeyAction) {
     });
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 async fn seek_by(ctx: &AppContext, offset_ms: i64) {
     let position = ctx.audio.signals.position_ms.get() as i64;
     let duration = ctx.audio.signals.duration_ms.get() as i64;

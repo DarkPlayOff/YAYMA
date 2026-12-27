@@ -1,7 +1,7 @@
 pub mod cache;
 pub mod commands;
 pub mod controller;
-#[cfg(not(any(target_os = "android")))]
+#[cfg(not(mobile))]
 pub mod discord;
 pub mod enums;
 pub mod fetcher;
@@ -16,7 +16,7 @@ pub mod progress;
 pub mod queue;
 pub mod shuffle;
 pub mod signals;
-#[cfg(not(any(target_os = "android")))]
+#[cfg(not(mobile))]
 pub mod smtc;
 pub mod state;
 pub mod stream_manager;

@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/horizontal_shelf.dart';
@@ -102,7 +102,7 @@ class _SearchViewState extends State<SearchView> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (!Platform.isAndroid) ...[
+                        if (!AppPlatform.isMobile) ...[
                           const CommonPageTitle(title: 'Поиск'),
                           if (!isNarrow) const SizedBox(height: 24),
                           if (isNarrow) const SizedBox(height: 8),

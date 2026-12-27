@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:m3e_core/m3e_core.dart';
@@ -8,6 +7,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_all/webview_all.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/app/init.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/services/app_error.dart';
@@ -31,7 +31,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _showWebView() {
-    if (Platform.isAndroid) {
+    if (AppPlatform.isMobile) {
       Navigator.push<void>(
         context,
         MaterialPageRoute<void>(
@@ -48,7 +48,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _showDeviceLogin() {
-    if (Platform.isAndroid) {
+    if (AppPlatform.isMobile) {
       Navigator.push<void>(
         context,
         MaterialPageRoute<void>(
@@ -96,10 +96,9 @@ class _LoginScreenState extends State<LoginScreen> {
     return SignalBuilder(
       builder: (context) {
         final theme = Theme.of(context);
-        final isDesktop =
-            Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+        final isDesktop = AppPlatform.isDesktop;
         final isCustomTitlebar = isDesktop && customTitlebarSignal.value;
-        final showBrowserFirst = Platform.isLinux;
+        final showBrowserFirst = AppPlatform.isLinux;
 
         final webViewButton = showBrowserFirst
             ? M3EOutlinedButton.icon(

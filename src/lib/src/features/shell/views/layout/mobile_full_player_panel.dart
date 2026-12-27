@@ -47,7 +47,7 @@ class _MobileFullPlayerPanelMorph extends StatelessWidget {
     // frame, and a changing width would re-truncate the title right before
     // the real mini player takes over.
     final plateContentWidth = size.width - MiniPlateLayout.sideInset * 2;
-    final closedCoverScale = Platform.isAndroid || isPlaying
+    final closedCoverScale = AppPlatform.isMobile || isPlaying
         ? 1.0
         : AppCoverMotion.smallPausedScale;
     final closedCoverRect = state._closing

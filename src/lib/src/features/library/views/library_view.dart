@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/app_error.dart';
@@ -125,7 +125,7 @@ class _LibraryViewState extends State<LibraryView>
       children: [
         // Creating a playlist lives on a card in the playlists tab, so the
         // header is title-only, and Android drops it entirely.
-        if (!Platform.isAndroid)
+        if (!AppPlatform.isMobile)
           Padding(
             padding: EdgeInsets.fromLTRB(
               context.horizontalPadding,

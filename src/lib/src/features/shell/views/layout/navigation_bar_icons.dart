@@ -15,7 +15,7 @@ class _AccountButton extends SignalWidget {
     return InkWell(
       onTap: () async {
         onOpened();
-        if (Platform.isAndroid) {
+        if (AppPlatform.isMobile) {
           await showAppBottomSheet<void>(
             context: context,
             builder: (context) => _AccountMenuContent(account: account),
@@ -206,7 +206,7 @@ class _AccountMenuContent extends StatelessWidget {
             title: 'Управление аккаунтом',
             onTap: () {
               Navigator.pop(context);
-              if (Platform.isAndroid) {
+              if (AppPlatform.isMobile) {
                 Navigator.push<YandexIdView>(
                   context,
                   MaterialPageRoute<YandexIdView>(

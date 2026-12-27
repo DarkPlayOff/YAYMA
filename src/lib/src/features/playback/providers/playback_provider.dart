@@ -4,13 +4,13 @@
 library;
 
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/providers/download_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';

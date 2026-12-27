@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/app/init.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/auth/views/yandex_id_view.dart';
@@ -82,9 +82,8 @@ class _FloatingNavBarState extends State<FloatingNavBar>
         final currentSection = currentState.section;
         final isHome = currentSection == AppSection.home;
         final isAutoHideEnabled =
-            !Platform.isAndroid && autoHideNavbarSignal.value;
-        final isDesktop =
-            Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+            !AppPlatform.isMobile && autoHideNavbarSignal.value;
+        final isDesktop = AppPlatform.isDesktop;
         final barColor = playerBarColorSignal.value;
 
         final isVisible =
@@ -161,7 +160,7 @@ class _FloatingNavBarState extends State<FloatingNavBar>
               ),
             ),
           if (isDesktop) const SizedBox(height: 12),
-          if (!Platform.isAndroid)
+          if (!AppPlatform.isMobile)
             _NavIcon(
               icon: Icons.home_rounded,
               label: 'Главная',

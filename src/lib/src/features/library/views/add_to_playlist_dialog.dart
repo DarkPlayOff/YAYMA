@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
@@ -19,7 +19,7 @@ class AddToPlaylistDialog extends SignalWidget {
   const AddToPlaylistDialog({required this.track, super.key});
 
   static Future<void> show(BuildContext context, SimpleTrackDto track) {
-    if (Platform.isAndroid) {
+    if (AppPlatform.isMobile) {
       return _showSubSheet(context, track);
     }
     return showDialog(

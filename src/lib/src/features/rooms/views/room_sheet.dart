@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/utils/track_ids.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
@@ -17,7 +17,7 @@ import 'package:yayma/src/rust_models.dart';
 /// Follows the app-wide overlay split (see AudioSettingsDialog): a drag sheet on
 /// Android, a dialog panel on desktop.
 Future<void> showRoomSheet(BuildContext context) {
-  if (Platform.isAndroid) {
+  if (AppPlatform.isMobile) {
     return showAppBottomSheet(
       context: context,
       showDragHandle: true,

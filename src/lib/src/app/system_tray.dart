@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/app/window_placement.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/services/global_hotkey_service.dart';
@@ -38,11 +38,12 @@ class SystemTrayManager {
 
   /// The runner asks for a real quit here when the console is closed or Ctrl+C
   /// is pressed; WM_CLOSE cannot be used because close-to-tray intercepts it.
-  static const MethodChannel _lifecycleChannel =
-      MethodChannel('yayma/lifecycle');
+  static const MethodChannel _lifecycleChannel = MethodChannel(
+    'yayma/lifecycle',
+  );
 
   /// Whether the tray is supported on the current platform.
-  static bool get isSupported => Platform.isWindows;
+  static bool get isSupported => AppPlatform.supportsTray;
 
   Future<void> initialize(Window window) async {
     // Registered before the bail-outs below: quitting must work even when the

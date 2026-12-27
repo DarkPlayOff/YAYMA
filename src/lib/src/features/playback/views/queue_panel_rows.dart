@@ -2,7 +2,7 @@ part of 'queue_panel.dart';
 
 /// True on touch-first platforms, where long-press is the natural reorder
 /// gesture; desktop drags by the cover instead.
-final bool _isTouchPlatform = Platform.isAndroid || Platform.isIOS;
+final bool _isTouchPlatform = AppPlatform.isMobile;
 
 /// One queue row. Full-width card: cover, title/artists, duration. The current
 /// track is highlighted and shows a live indicator instead of the duration;

@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui' show FontFeature, lerpDouble;
 
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/services/app_error.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
@@ -21,7 +21,7 @@ part 'queue_panel_rows.dart';
 /// split (see AudioSettingsDialog): a drag-sheet on Android, a dialog on
 /// desktop.
 Future<void> showQueuePanel(BuildContext context) {
-  if (Platform.isAndroid) {
+  if (AppPlatform.isMobile) {
     return showAppBottomSheet<void>(
       context: context,
       showDragHandle: true,

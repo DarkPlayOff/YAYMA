@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
@@ -212,7 +212,7 @@ class _ArtistViewState extends State<ArtistView> {
           context,
           likedArtistsSignal,
         ).any((likedArtist) => likedArtist.id == artist.id);
-        final isAndroid = Platform.isAndroid;
+        final isMobile = AppPlatform.isMobile;
         final monthlyText = formatMonthlyListeners(artist.monthlyListeners);
         final likesText = artist.likesCount != null
             ? '${formatCount(artist.likesCount!)} в любимых'
@@ -230,7 +230,7 @@ class _ArtistViewState extends State<ArtistView> {
             coverSize: 200,
             isCircle: true,
             actions: [
-              if (isAndroid)
+              if (isMobile)
                 IconButton(
                   onPressed: () =>
                       unawaited(_toggleArtistLike(artist, isLiked)),

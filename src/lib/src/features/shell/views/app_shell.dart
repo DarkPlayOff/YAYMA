@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/services.dart' show PredictiveBackEvent;
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/album/views/album_view.dart';
 import 'package:yayma/src/features/artist/views/artist_view.dart';
 import 'package:yayma/src/features/auth/views/yandex_id_view.dart';
@@ -125,12 +125,11 @@ class _AppLayoutState extends State<AppLayout>
         final navState = currentNavStateSignal();
         final isHome = navState.section == AppSection.home;
 
-        final isDesktop =
-            Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+        final isDesktop = AppPlatform.isDesktop;
         final isCustomTitlebar = isDesktop && customTitlebarSignal.value;
 
-        // Use the touch layout for all Android form factors, including
-        // tablets. A large Android screen must not select the desktop navbar.
+        // Use the touch layout for all mobile form factors, including
+        // tablets. A large mobile screen must not select the desktop navbar.
         final isNarrow = context.isNarrow;
 
         return PopScope(
@@ -207,11 +206,11 @@ class _AppLayoutState extends State<AppLayout>
   List<Widget> _buildBackground() {
     return [
       Positioned.fill(
-        child: Platform.isAndroid
+        child: AppPlatform.isMobile
             ? const MaterialGradientBackground()
             : const BlurredCoverBackground(),
       ),
-      if (!Platform.isAndroid) const Positioned.fill(child: WaveBackground()),
+      if (!AppPlatform.isMobile) const Positioned.fill(child: WaveBackground()),
     ];
   }
 
@@ -226,7 +225,7 @@ class _AppLayoutState extends State<AppLayout>
           final hideOverlay = hideLyricsOverlaySignal.value;
           final suppressDim = lyricsSuppressDimSignal.value;
           final dimForLyrics = showLyrics && !hideOverlay && !suppressDim;
-          final isDimmed = Platform.isAndroid
+          final isDimmed = AppPlatform.isMobile
               ? dimForLyrics
               : !isHome || dimForLyrics;
 
@@ -288,7 +287,7 @@ class _AppLayoutState extends State<AppLayout>
                     // layouts, plus the Android system navigation inset.
                     bottom:
                         ((isNarrow &&
-                                !(Platform.isAndroid &&
+                                !(AppPlatform.isMobile &&
                                     showLyricsSignal.value))
                             ? 80.0
                             : 0.0) +
@@ -298,7 +297,7 @@ class _AppLayoutState extends State<AppLayout>
                     child: ValueListenableBuilder<double>(
                       valueListenable: mobileFullPlayerProgress,
                       builder: (context, progress, child) {
-                        if (Platform.isAndroid && progress > 0.999) {
+                        if (AppPlatform.isMobile && progress > 0.999) {
                           return const SizedBox.shrink();
                         }
                         return child!;
@@ -319,8 +318,8 @@ class _AppLayoutState extends State<AppLayout>
     return SignalBuilder(
       builder: (context) {
         final showLyrics = showLyricsSignal.value;
-        final isAndroid = Platform.isAndroid;
-        if (isAndroid && showLyrics) {
+        final isMobile = AppPlatform.isMobile;
+        if (isMobile && showLyrics) {
           return const SizedBox.shrink();
         }
         return Align(
@@ -330,7 +329,7 @@ class _AppLayoutState extends State<AppLayout>
           child: ValueListenableBuilder<double>(
             valueListenable: mobileFullPlayerProgress,
             builder: (context, progress, child) {
-              if (Platform.isAndroid && progress > 0.999) {
+              if (AppPlatform.isMobile && progress > 0.999) {
                 return const SizedBox.shrink();
               }
               final hiddenAt = progress.clamp(0.0, 1.0);
@@ -506,7 +505,7 @@ class _AnimatedPlayerBar extends StatelessWidget {
               begin: const Offset(0, 1),
               end: Offset.zero,
             ).animate(animation);
-            final opacityAnimation = Platform.isAndroid
+            final opacityAnimation = AppPlatform.isMobile
                 ? Tween<double>(begin: 0, end: 1).animate(
                     CurvedAnimation(
                       parent: animation,
@@ -561,7 +560,7 @@ class _WindowContent extends StatelessWidget {
           // (wave settings, repeat, quality) must stay above the floating
           // navbar. Navbar top sits at 56 (height) + 12 (gap) +
           // systemBottom above the screen bottom, plus a small gap.
-          final navbarVisible = !(Platform.isAndroid && showLyrics);
+          final navbarVisible = !(AppPlatform.isMobile && showLyrics);
           if (navbarVisible) {
             bottomPadding = 80 + MediaQuery.viewPaddingOf(context).bottom;
           }
@@ -714,7 +713,7 @@ class _FloatingRefreshButtonState extends State<_FloatingRefreshButton> {
   @override
   Widget build(BuildContext context) {
     // Mobile has pull-to-refresh, so the button is not needed there.
-    if (Platform.isAndroid) return const SizedBox.shrink();
+    if (AppPlatform.isMobile) return const SizedBox.shrink();
     return SignalBuilder(
       builder: (context) {
         if (!_refreshable.contains(currentNavStateSignal.value.section)) {

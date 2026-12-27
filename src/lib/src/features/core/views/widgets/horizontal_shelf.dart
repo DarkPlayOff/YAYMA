@@ -1,7 +1,6 @@
-import 'dart:io' show Platform;
-
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yayma/src/app/app_platform.dart';
 
 /// Horizontal shelf with desktop scrolling support.
 ///
@@ -36,8 +35,7 @@ class _HorizontalShelfState extends State<HorizontalShelf> {
   bool _canGoBack = false;
   bool _canGoForward = false;
 
-  static bool get _isTouch =>
-      Platform.isAndroid || Platform.isIOS || Platform.isFuchsia;
+  static bool get _isTouch => AppPlatform.isMobile || AppPlatform.isFuchsia;
 
   @override
   void initState() {

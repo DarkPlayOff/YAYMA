@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
@@ -317,7 +317,7 @@ class _PlaylistContentState extends State<_PlaylistContent> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final searchActive = widget.searchController.text.isNotEmpty;
-    final isAndroid = Platform.isAndroid;
+    final isMobile = AppPlatform.isMobile;
 
     return CommonDetailSliverLayout(
       onRefresh: widget.refresh,
@@ -325,7 +325,7 @@ class _PlaylistContentState extends State<_PlaylistContent> {
         type: 'Плейлист',
         title: widget.playlist.title,
         coverUrl: widget.playlist.coverUrl,
-        titleTrailing: isAndroid
+        titleTrailing: isMobile
             ? IconButton(
                 icon: Icon(
                   Icons.more_vert_rounded,
@@ -374,7 +374,7 @@ class _PlaylistContentState extends State<_PlaylistContent> {
                   onPressed: null,
                 ),
               ),
-        actions: isAndroid
+        actions: isMobile
             ? [
                 Row(
                   mainAxisSize: MainAxisSize.min,

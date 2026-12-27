@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
@@ -16,7 +16,7 @@ class RoomServerDialog extends StatefulWidget {
   final bool asSheet;
 
   static void show(BuildContext context) {
-    if (Platform.isAndroid) {
+    if (AppPlatform.isMobile) {
       unawaited(
         showAppBottomSheet<void>(
           context: context,

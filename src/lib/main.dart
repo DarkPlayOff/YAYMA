@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/app/init.dart';
 import 'package:yayma/src/app/system_tray.dart';
 import 'package:yayma/src/app/window_placement.dart';
@@ -48,8 +48,8 @@ Future<void> main() async {
     return true;
   };
 
-  final isDesktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
-  if (!isDesktop) {
+  // edgeToEdge is Android-only; iOS already draws behind the status bar.
+  if (AppPlatform.isAndroid) {
     // Draw behind the Android system bars so the blurred cover background
     // shows through the navigation area instead of an opaque black strip.
     // The floating navbar itself is lifted above the buttons via viewPadding.
@@ -69,7 +69,7 @@ Future<void> main() async {
   await appInitialization;
 
   Window? mainWindow;
-  if (isDesktop) {
+  if (AppPlatform.isDesktop) {
     final window = WindowManager.instance.getCurrent();
     if (window != null) {
       final isCustom = customTitlebarSignal.value;

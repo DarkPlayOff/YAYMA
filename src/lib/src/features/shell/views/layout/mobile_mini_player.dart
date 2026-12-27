@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
@@ -45,7 +45,7 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer>
 
     final plateRect = box.localToGlobal(Offset.zero) & box.size;
     _dragPlateRect = plateRect;
-    final coverScale = Platform.isAndroid || isPlayingSignal.peek()
+    final coverScale = AppPlatform.isMobile || isPlayingSignal.peek()
         ? 1.0
         : 0.96;
     final coverCenter = Offset(
@@ -453,7 +453,7 @@ class _MobileCover extends StatelessWidget {
           circle: true,
           placeholderIcon: Icons.music_note,
         );
-        if (Platform.isAndroid) return cover;
+        if (AppPlatform.isMobile) return cover;
 
         return AnimatedScale(
           scale: isPlaying ? 1.0 : AppCoverMotion.smallPausedScale,

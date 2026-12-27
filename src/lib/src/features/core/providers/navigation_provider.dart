@@ -1,7 +1,6 @@
-import 'dart:io';
-
 import 'package:flutter/widgets.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 
 enum AppSection {
   home,
@@ -38,7 +37,7 @@ class NavState {
 /// List of root sections (tabs). Android has no home tab: its full player
 /// replaced the desktop home screen.
 final List<AppSection> rootSections = List.unmodifiable([
-  if (!Platform.isAndroid) AppSection.home,
+  if (!AppPlatform.isMobile) AppSection.home,
   AppSection.search,
   AppSection.liked,
   AppSection.playlists,
@@ -47,7 +46,7 @@ final List<AppSection> rootSections = List.unmodifiable([
 
 /// Currently active root tab
 final FlutterSignal<AppSection> currentRootSignal = signal<AppSection>(
-  Platform.isAndroid ? AppSection.liked : AppSection.home,
+  AppPlatform.isMobile ? AppSection.liked : AppSection.home,
 );
 
 /// Navigation stacks for each tab
@@ -142,7 +141,7 @@ void navigateTo(AppSection section, [String? id]) {
 /// Resets every tab to its root screen. Used on logout so the next account
 /// does not land on the previous one's album or playlist.
 void resetNavigation() {
-  currentRootSignal.value = Platform.isAndroid
+  currentRootSignal.value = AppPlatform.isMobile
       ? AppSection.liked
       : AppSection.home;
   rootStacksSignal.value = {

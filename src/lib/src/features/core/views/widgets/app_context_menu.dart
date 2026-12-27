@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/ui_components.dart';
 
@@ -195,7 +195,7 @@ class _AppContextMenuState<T> extends State<AppContextMenu<T>> {
   @override
   Widget build(BuildContext context) {
     // Android has no hover/flyout menus: the same actions open as a sheet.
-    if (Platform.isAndroid) {
+    if (AppPlatform.isMobile) {
       return Material(
         color: Colors.transparent,
         child: InkWell(
@@ -357,6 +357,7 @@ class _AppContextMenuState<T> extends State<AppContextMenu<T>> {
     );
   }
 }
+
 // Android action sheet for context menu items, kept here so the generic menu
 // has no dependency on any feature module.
 Future<void> _showAppActionSheet<T>(
@@ -441,7 +442,10 @@ class _AppActionSheetTile<T> extends StatelessWidget {
               ),
         title: Text(
           action.label,
-          style: TextStyle(color: action.color ?? scheme.onSurface, fontSize: 18),
+          style: TextStyle(
+            color: action.color ?? scheme.onSurface,
+            fontSize: 18,
+          ),
         ),
         trailing: action.isSelected
             ? Icon(Icons.check_rounded, size: 22, color: scheme.primary)

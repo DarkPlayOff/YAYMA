@@ -70,7 +70,7 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
   "connect",
   "rustls-tls-webpki-roots",
 ] }
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 discord-rich-presence = "1.2.0"
 wayclip-global-hotkey = "0.7.0"
 souvlaki = "0.9.3"
@@ -118,7 +118,7 @@ rodio = { version = "0.23.0", default-features = false, features = [
 ] }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)', 'cfg(mobile)'] }
 
 [lints.clippy]
 unwrap_used = "warn"

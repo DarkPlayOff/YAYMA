@@ -1,6 +1,5 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/rust_models.dart' as rust;
@@ -102,7 +101,7 @@ class GlobalHotkeyService {
 
   // macOS is intentionally not offered: the Rust side would need the
   // hotkey manager on the main thread there (see src/rust/src/app/hotkeys.rs).
-  static bool get isSupported => Platform.isWindows || Platform.isLinux;
+  static bool get isSupported => AppPlatform.supportsGlobalHotkeys;
 
   static List<GlobalHotkeyBinding> get bindings => List.unmodifiable(_bindings);
 

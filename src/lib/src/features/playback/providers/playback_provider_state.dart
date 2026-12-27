@@ -414,7 +414,9 @@ final FlutterComputed<Color> playerBarColorSignal = computed(
 
 // Sync palette with Rust for Vibe effect
 final EffectCleanup _vibePaletteEffect = effect(() {
-  if (Platform.isAndroid) return; // no wave shader on Android
+  if (AppPlatform.isMobile) {
+    return; // no wave shader on mobile
+  }
   final scheme = colorSchemeSignal();
   final ctx = appContextSignal.value;
   if (scheme != null && ctx != null) {
