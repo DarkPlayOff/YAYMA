@@ -440,9 +440,6 @@ jobs:
         working-directory: ./src
         run: |
           flutter config --enable-ios
-          # Match the project deployment target (15.0) so Rust/cc objects do
-          # not get built for the SDK default (26.x) and flood ld warnings.
-          export IPHONEOS_DEPLOYMENT_TARGET=15.0
           # -v: flutter would otherwise hide the ld: lines behind its summary.
           set +e
           flutter build ios --release --no-codesign -v > "$RUNNER_TEMP/ios-build.log" 2>&1
