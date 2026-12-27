@@ -13,6 +13,8 @@
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
+		70EF34977C16487D80FB802C /* CoreAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5B13E587D0634291A3495C15 /* CoreAudio.framework */; };
+		6576710BE5944A0AB82E80CA /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D091E132ACA54964BD51D6C5 /* AudioToolbox.framework */; };
 		5509860A2CDB4CAA8F10B832 /* CoreFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 091C0A6CB1BE4A26A499A96C /* CoreFoundation.framework */; };
 		7F143899C0C0421894211FD6 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DCFF6542264F42D98916B5B2 /* SystemConfiguration.framework */; };
 		D1A9CF9B4DCA4EAEA93B2F89 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 26C37B058FB047C997B054D6 /* Security.framework */; };
@@ -50,6 +52,8 @@
 		331C807B294A618700263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
 		331C8081294A63A400263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = AppFrameworkInfo.plist; path = Flutter/AppFrameworkInfo.plist; sourceTree = "<group>"; };
+		5B13E587D0634291A3495C15 /* CoreAudio.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreAudio.framework; path = System/Library/Frameworks/CoreAudio.framework; sourceTree = SDKROOT; };
+		D091E132ACA54964BD51D6C5 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
 		091C0A6CB1BE4A26A499A96C /* CoreFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreFoundation.framework; path = System/Library/Frameworks/CoreFoundation.framework; sourceTree = SDKROOT; };
 		DCFF6542264F42D98916B5B2 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
 		26C37B058FB047C997B054D6 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
@@ -73,6 +77,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
+				70EF34977C16487D80FB802C /* CoreAudio.framework in Frameworks */,
+				6576710BE5944A0AB82E80CA /* AudioToolbox.framework in Frameworks */,
 				5509860A2CDB4CAA8F10B832 /* CoreFoundation.framework in Frameworks */,
 				7F143899C0C0421894211FD6 /* SystemConfiguration.framework in Frameworks */,
 				D1A9CF9B4DCA4EAEA93B2F89 /* Security.framework in Frameworks */,

@@ -440,7 +440,15 @@ jobs:
         working-directory: ./src
         run: |
           flutter config --enable-ios
-          flutter build ios --release --no-codesign
+          # -v: flutter would otherwise hide the ld: lines behind its summary.
+          set +e
+          flutter build ios --release --no-codesign -v > "$RUNNER_TEMP/ios-build.log" 2>&1
+          code=$?
+          if [ "$code" -ne 0 ]; then
+            echo "--- linker errors ---"
+            grep -E "Undefined symbols:|duplicate symbol|ld: |clang: error" "$RUNNER_TEMP/ios-build.log" | head -80
+            exit $code
+          fi
 
       - name: Archive
         run: |
