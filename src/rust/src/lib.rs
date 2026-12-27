@@ -32,6 +32,13 @@ pub mod spoof;
 pub mod stream;
 pub mod util;
 
+// aws-lc's generated assembly references __chkstk_darwin (stack-clash
+// probing), which the iOS compiler-rt archive does not provide. A no-op
+// stub resolves the link; probing is only an early guard-page fault.
+#[cfg(target_os = "ios")]
+#[no_mangle]
+pub extern "C" fn __chkstk_darwin() {}
+
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_io_github_darkplayoff_yayma_MainActivity_initRustls(
