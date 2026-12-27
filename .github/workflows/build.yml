@@ -415,9 +415,9 @@ jobs:
             ${{ runner.temp }}/frb_native_assets_*
             ~/.cargo/registry
             ~/.cargo/git
-          key: ${{ runner.os }}-ios-target-${{ hashFiles('src/rust/Cargo.lock', 'src/rust/rust-toolchain.toml') }}
+          key: ${{ runner.os }}-ios-target-15.0-${{ hashFiles('src/rust/Cargo.lock', 'src/rust/rust-toolchain.toml') }}
           restore-keys: |
-            ${{ runner.os }}-ios-target-
+            ${{ runner.os }}-ios-target-15.0-
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -449,9 +449,8 @@ jobs:
           code=$?
           if [ "$code" -ne 0 ]; then
             echo "--- linker errors ---"
-            grep -v "built for newer 'iOS' version" "$RUNNER_TEMP/ios-build.log" \
-              | grep -E -A25 "Undefined symbols:|duplicate symbol|ld: error|clang: error" \
-              | head -120
+            grep -v "built for newer 'iOS' version" "$RUNNER_TEMP/ios-build.log" > "$RUNNER_TEMP/ios-filtered.log" || true
+            grep -E -B5 -A45 "linking with .cc. failed|Undefined symbols:|duplicate symbol|ld: error" "$RUNNER_TEMP/ios-filtered.log" | head -160
             exit $code
           fi
 
