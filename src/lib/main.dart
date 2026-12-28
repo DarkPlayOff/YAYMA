@@ -73,37 +73,49 @@ Future<void> main() async {
     final window = WindowManager.instance.getCurrent();
     if (window != null) {
       final isCustom = customTitlebarSignal.value;
-
-      final saved = await WindowPlacement.loadState();
-      final savedBounds = saved.bounds;
-      final savedMaximized = saved.maximized;
-      // On Wayland the compositor owns positioning; on other platforms the
-      // saved monitor may be gone — in both cases restore size and center.
-      final restoreBounds =
-          savedBounds != null &&
-              !WindowPlacement.isWayland &&
-              await WindowPlacement.isPositionVisible(savedBounds)
-          ? savedBounds
-          : null;
-
+      final titleBarStyle =
+          isCustom ? TitleBarStyle.hidden : TitleBarStyle.normal;
+      // Style first, before any await: the runners no longer auto-show on
+      // the first frame, so nothing is visible until the show() below.
       window
-        ..titleBarStyle = isCustom ? TitleBarStyle.hidden : TitleBarStyle.normal
+        ..titleBarStyle = titleBarStyle
         ..minimumSize = WindowPlacement.minimumSize.toNative()
         ..backgroundColor = const Color(0x00000000).toNative()
-        ..isVisibleInTaskbar = true
-        ..setSize(
+        ..isVisibleInTaskbar = true;
+      try {
+        final saved = await WindowPlacement.loadState();
+        final savedBounds = saved.bounds;
+        final savedMaximized = saved.maximized;
+        // On Wayland the compositor owns positioning; on other platforms the
+        // saved monitor may be gone — in both cases restore size and center.
+        final restoreBounds =
+            savedBounds != null &&
+                !WindowPlacement.isWayland &&
+                await WindowPlacement.isPositionVisible(savedBounds)
+            ? savedBounds
+            : null;
+
+        window.setSize(
           (savedBounds?.size ?? WindowPlacement.defaultSize).toNative(),
           false,
         );
-      if (restoreBounds != null) {
-        window.bounds = restoreBounds.toNative();
-      } else {
-        window.center();
+        if (restoreBounds != null) {
+          window.bounds = restoreBounds.toNative();
+        } else {
+          window.center();
+        }
+        if (savedMaximized) window.maximize();
+      } finally {
+        window
+          ..show()
+          ..focus();
+        // The style setter is marshalled to the window thread and silently
+        // dropped if that thread does not pick it up in time; re-apply when
+        // it did not stick, instead of leaving both title bars stacked.
+        if (window.titleBarStyle != titleBarStyle) {
+          window.titleBarStyle = titleBarStyle;
+        }
       }
-      if (savedMaximized) window.maximize();
-      window
-        ..show()
-        ..focus();
       WindowPlacement.track();
       mainWindow = window;
     }

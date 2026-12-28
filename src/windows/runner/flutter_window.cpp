@@ -32,13 +32,9 @@ bool FlutterWindow::OnCreate() {
           flutter_controller_->engine()->messenger(), "yayma/lifecycle",
           &flutter::StandardMethodCodec::GetInstance());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-  });
-
-  // Flutter can complete the first frame before the "show window" callback is
-  // registered. The following call ensures a frame is pending to ensure the
-  // window is shown. It is a no-op if the first frame hasn't completed yet.
+  // No auto-show on the first frame: Dart shows the window only after it has
+  // applied the title-bar style (see main.dart). Showing here races that and
+  // intermittently leaves the native caption above the custom one.
   flutter_controller_->ForceRedraw();
 
   return true;
