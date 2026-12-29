@@ -101,13 +101,12 @@ impl AppContext {
         crate::lyrics::service::fetch_lyrics(self, track_id).await
     }
 
-    /// Settings rows for the toggleable lyrics providers (Yandex excluded).
+    /// Settings rows for the toggleable lyrics providers.
     pub async fn get_lyrics_provider_settings(&self) -> Vec<LyricsProviderSettingDto> {
         crate::lyrics::service::get_lyrics_provider_settings(self).await
     }
 
-    /// Enables or disables one lyrics provider. Yandex Music is always-on and
-    /// cannot be disabled.
+    /// Enables or disables one lyrics provider.
     pub async fn set_lyrics_provider_enabled(
         &self,
         provider: LyricsProviderId,

@@ -42,8 +42,8 @@ pub struct LyricsResultDto {
     pub provider_name: String,
 }
 
-/// Selectable lyrics provider. Yandex Music is the always-on primary source
-/// and is intentionally not user-toggleable.
+/// Selectable lyrics provider; every provider, Yandex included, can be
+/// disabled by the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum LyricsProviderId {
     BetterLyrics,
@@ -100,7 +100,6 @@ pub struct LyricsProviderSettingDto {
     pub id: LyricsProviderId,
     /// Display name of the provider.
     pub name: String,
-    /// Whether the provider participates in lookups (Yandex is always on and
-    /// is not listed here).
+    /// Whether the provider participates in lookups.
     pub enabled: bool,
 }

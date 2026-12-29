@@ -44,12 +44,6 @@ async fn resolve_enabled(ctx: &AppContext) -> HashMap<String, bool> {
 }
 
 fn is_enabled(enabled: &HashMap<String, bool>, provider: ProviderId) -> bool {
-    // Yandex Music is the primary source and can't be turned off — if every
-    // alternative source is disabled (or fails), it's the guaranteed
-    // fallback for lyrics.
-    if provider == ProviderId::Yandex {
-        return true;
-    }
     enabled.get(provider.key()).copied().unwrap_or(true)
 }
 
@@ -230,10 +224,10 @@ async fn build_query(ctx: &AppContext, track_id: &str) -> (Option<LyricsQuery>, 
 /// Fetches lyrics for a track: races the word-sync-capable providers first
 /// (currently BetterLyrics, LrcMux and LrcLib — first one to
 /// actually return word timing wins, no waiting on the others). If none of
-/// them has word sync, tries Yandex directly as the guaranteed primary
-/// source; only if Yandex also has nothing does it fall back to whichever
-/// line-sync response arrived first from that same group. Providers the user
-/// disabled in settings are skipped entirely.
+/// them has word sync, tries Yandex directly; only if Yandex also has
+/// nothing does it fall back to whichever line-sync response arrived first
+/// from that same group. Providers the user disabled in settings (Yandex
+/// included) are skipped entirely.
 ///
 /// `Ok(None)` means every provider answered "no lyrics" (or the track is
 /// instrumental). A transient transport/provider failure returns a typed
@@ -262,8 +256,11 @@ pub async fn fetch_lyrics(
         return Ok(Some(to_result(provider, lines, track_duration_ms)));
     }
 
-    let (yandex_result, yandex_failed) =
-        fetch_provider_timed(ctx, ProviderId::Yandex, &track_id, query.as_ref()).await;
+    let (yandex_result, yandex_failed) = if is_enabled(&enabled, ProviderId::Yandex) {
+        fetch_provider_timed(ctx, ProviderId::Yandex, &track_id, query.as_ref()).await
+    } else {
+        (None, false)
+    };
     if let Some((provider, lines)) = yandex_result {
         return Ok(Some(to_result(provider, lines, track_duration_ms)));
     }
@@ -295,8 +292,6 @@ pub async fn get_lyrics_provider_settings(ctx: &AppContext) -> Vec<LyricsProvide
 
     ProviderId::ALL
         .into_iter()
-        // Yandex is always on and not user-toggleable, so it's not listed.
-        .filter(|&p| p != ProviderId::Yandex)
         .map(|p| LyricsProviderSettingDto {
             id: p,
             name: p.display_name().to_string(),
@@ -310,11 +305,6 @@ pub async fn set_lyrics_provider_enabled(
     provider: ProviderId,
     enabled_flag: bool,
 ) -> Result<(), AppError> {
-    if provider == ProviderId::Yandex && !enabled_flag {
-        return Err(AppError::invalid_input(
-            "Источник «Яндекс Музыка» нельзя отключить",
-        ));
-    }
     let mut enabled = resolve_enabled(ctx).await;
     enabled.insert(provider.key().to_string(), enabled_flag);
     ctx.core
@@ -332,10 +322,10 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn yandex_is_always_enabled_regardless_of_settings() {
+    fn yandex_respects_explicit_disable() {
         let mut settings = HashMap::new();
         settings.insert(ProviderId::Yandex.key().to_string(), false);
-        assert!(is_enabled(&settings, ProviderId::Yandex));
+        assert!(!is_enabled(&settings, ProviderId::Yandex));
     }
 
     #[test]
