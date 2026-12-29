@@ -12,7 +12,7 @@ pub(crate) const DEFAULT_VIBE_RENDER_SCALE: f64 = 0.50;
 /// Default room server baked into the build. `--dart-define=YAYMA_ROOM_SERVER`
 /// still overrides it once at startup through `configure_room_server_default`.
 pub(crate) const DEFAULT_ROOM_SERVER: &str =
-    "wss://778jozuzng43-production-6u18g5y5.europe-west1.suga.run/ws";
+    "wss://0w1su7sko6zg-production-ccsu2i8g.europe-west1.suga.run/ws";
 
 /// All persisted user-facing settings needed to paint the first frame before
 /// any asynchronous worker starts.
