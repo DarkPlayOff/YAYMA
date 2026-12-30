@@ -227,8 +227,8 @@ pub async fn restore_and_play(
     .await
 }
 
-pub async fn play_playlist(ctx: &AppContext, kind: u32) -> Result<(), AppError> {
-    send(ctx, AudioMessage::PlayPlaylist(kind)).await
+pub async fn play_playlist(ctx: &AppContext, uid: i64, kind: u32) -> Result<(), AppError> {
+    send(ctx, AudioMessage::PlayPlaylist(uid, kind)).await
 }
 
 pub async fn play_album_track(
@@ -241,10 +241,11 @@ pub async fn play_album_track(
 
 pub async fn play_playlist_track(
     ctx: &AppContext,
+    uid: i64,
     kind: u32,
     track_id: String,
 ) -> Result<(), AppError> {
-    send(ctx, AudioMessage::PlayPlaylistTrack(kind, track_id)).await
+    send(ctx, AudioMessage::PlayPlaylistTrack(uid, kind, track_id)).await
 }
 
 pub async fn play_artist_track(

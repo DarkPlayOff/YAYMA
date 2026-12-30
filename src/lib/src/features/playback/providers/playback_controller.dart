@@ -59,16 +59,16 @@ class PlaybackController {
     );
   }
 
-  static Future<void> playPlaylistTrack(int kind, String trackId) {
+  static Future<void> playPlaylistTrack(int uid, int kind, String trackId) {
     if (_blockedByRoom()) return Future.value();
     return runRustAction(
-      (ctx) => ctx.playPlaylistTrack(kind: kind, trackId: trackId),
+      (ctx) => ctx.playPlaylistTrack(uid: uid, kind: kind, trackId: trackId),
     );
   }
 
-  static Future<void> playPlaylist(int kind) {
+  static Future<void> playPlaylist(int uid, int kind) {
     if (_blockedByRoom()) return Future.value();
-    return runRustAction((ctx) => ctx.playPlaylist(kind: kind));
+    return runRustAction((ctx) => ctx.playPlaylist(uid: uid, kind: kind));
   }
 
   static Future<void> togglePlay() {

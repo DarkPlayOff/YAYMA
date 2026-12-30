@@ -37,10 +37,11 @@ impl AppContext {
     /// Playlist page with its full track list, optionally filtered by `query`.
     pub async fn get_playlist_details(
         &self,
+        uid: i64,
         kind: u32,
         query: Option<String>,
     ) -> Result<PlaylistDetailsDto, AppError> {
-        crate::content::get_playlist_details(self, kind, query).await
+        crate::content::get_playlist_details(self, uid, kind, query).await
     }
 
     /// Fetches all rotor wave stations grouped into UI categories.

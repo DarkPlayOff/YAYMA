@@ -67,9 +67,9 @@ pub enum AudioMessage {
     ToggleRepeatMode,
 
     // Yandex specific (will be handled by YandexProvider)
-    PlayPlaylist(u32),
+    PlayPlaylist(i64, u32),
     PlayAlbumTrack(u32, String),
-    PlayPlaylistTrack(u32, String),
+    PlayPlaylistTrack(i64, u32, String),
     PlayLikedTrack(String),
     PlayArtistTrack(String, String),
     StartWave(Vec<String>),

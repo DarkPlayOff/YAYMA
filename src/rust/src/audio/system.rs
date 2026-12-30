@@ -451,8 +451,11 @@ impl AudioSystem {
             ) => album.id == Some(*album_id),
             (
                 crate::audio::queue::PlaybackContext::Playlist(playlist),
-                system_loading::SingleTrackSource::PlaylistTrack { kind },
-            ) => playlist.kind == *kind,
+                system_loading::SingleTrackSource::PlaylistTrack { uid, kind },
+            ) => {
+                playlist.kind == *kind
+                    && (*uid <= 0 || playlist.owner.uid == *uid as u64)
+            }
             // Liked tracks play through the private playlist kind 3.
             (
                 crate::audio::queue::PlaybackContext::Playlist(playlist),
@@ -873,12 +876,12 @@ impl AudioSystem {
                 }
             }
 
-            AudioMessage::PlayPlaylist(kind) => {
+            AudioMessage::PlayPlaylist(uid, kind) => {
                 let generation = self.begin_context_change();
                 let yandex = self.yandex.clone();
                 self.spawn_fetch_context(generation, move || async move {
                     yandex
-                        .fetch_playlist_context(kind, None)
+                        .fetch_playlist_context(uid, kind, None)
                         .await
                         .map_err(|e| format!("Failed to load playlist: {e}"))
                 });
@@ -898,10 +901,10 @@ impl AudioSystem {
                     tid,
                 );
             }
-            AudioMessage::PlayPlaylistTrack(kind, tid) => {
+            AudioMessage::PlayPlaylistTrack(uid, kind, tid) => {
                 if self
                     .try_jump_within_context(
-                        &system_loading::SingleTrackSource::PlaylistTrack { kind },
+                        &system_loading::SingleTrackSource::PlaylistTrack { uid, kind },
                         &tid,
                     )
                     .await
@@ -909,7 +912,7 @@ impl AudioSystem {
                     return;
                 }
                 self.spawn_single_track_with_offline(
-                    system_loading::SingleTrackSource::PlaylistTrack { kind },
+                    system_loading::SingleTrackSource::PlaylistTrack { uid, kind },
                     tid,
                 );
             }

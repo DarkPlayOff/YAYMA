@@ -66,7 +66,8 @@ class _SearchViewState extends State<SearchView> {
             results != null &&
             results.tracks.isEmpty &&
             results.albums.isEmpty &&
-            results.artists.isEmpty;
+            results.artists.isEmpty &&
+            results.playlists.isEmpty;
 
         // Painted over the whole page. Centred in the column below it would
         // drop by half the search field's height.
@@ -265,6 +266,22 @@ class _SearchResults extends StatelessWidget {
               ),
             ),
           ],
+          if (results.playlists.isNotEmpty) ...[
+            const SliverToBoxAdapter(
+              child: CommonSectionTitle(title: 'Плейлисты'),
+            ),
+            SliverToBoxAdapter(
+              child: HorizontalShelf(
+                height: 240,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 32,
+                ), // 32 + 8 = 40
+                itemCount: results.playlists.length,
+                itemBuilder: (context, i) =>
+                    _PlaylistSearchCard(playlist: results.playlists[i]),
+              ),
+            ),
+          ],
           if (results.tracks.isNotEmpty) ...[
             const SliverToBoxAdapter(child: CommonSectionTitle(title: 'Треки')),
             SliverM3ESegmentedList(
@@ -339,6 +356,24 @@ class _AlbumSearchCard extends StatelessWidget {
       artists: album.artists,
       coverUrl: album.coverUrl,
       onTap: () => navigateTo(AppSection.album, album.id),
+    );
+  }
+}
+
+class _PlaylistSearchCard extends StatelessWidget {
+  final SimplePlaylistDto playlist;
+
+  const _PlaylistSearchCard({required this.playlist});
+
+  @override
+  Widget build(BuildContext context) {
+    return CommonMediaCard(
+      title: playlist.title,
+      subtitle: '${playlist.trackCount} треков',
+      coverUrl: playlist.coverUrl,
+      mirrorCoverShape: true,
+      onTap: () =>
+          navigateTo(AppSection.playlist, '${playlist.uid}:${playlist.kind}'),
     );
   }
 }

@@ -17,7 +17,7 @@ use yandex_music::model::track::Track;
 /// Which single-track entry point is being resolved.
 pub enum SingleTrackSource {
     AlbumTrack { album_id: u32 },
-    PlaylistTrack { kind: u32 },
+    PlaylistTrack { uid: i64, kind: u32 },
     Liked,
     ArtistTrack { artist_id: String },
 }
@@ -79,8 +79,8 @@ async fn fetch_remote_for_source(
             .fetch_album_context(*album_id, Some(tid.to_string()))
             .await
             .map_err(|e| format!("Failed to load album: {e}")),
-        SingleTrackSource::PlaylistTrack { kind } => yandex
-            .fetch_playlist_context(*kind, Some(tid.to_string()))
+        SingleTrackSource::PlaylistTrack { uid, kind } => yandex
+            .fetch_playlist_context(*uid, *kind, Some(tid.to_string()))
             .await
             .map_err(|e| format!("Failed to load playlist track: {e}")),
         SingleTrackSource::Liked => yandex

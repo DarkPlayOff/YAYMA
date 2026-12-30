@@ -294,14 +294,18 @@ async fn insert_missing_artist_content(
 /// the same lowercase matcher as the liked-tracks stream.
 pub async fn get_playlist_details(
     ctx: &AppContext,
+    uid: i64,
     kind: u32,
     query: Option<String>,
 ) -> Result<PlaylistDetailsDto, AppError> {
-    let mut playlist = ctx
-        .core
-        .api
-        .fetch_playlist(kind)
-        .await
+    let mut playlist = if uid > 0 {
+        ctx.core
+            .api
+            .fetch_playlist_for_owner(uid as u64, kind)
+            .await
+    } else {
+        ctx.core.api.fetch_playlist(kind).await
+    }
         .inspect_err(|e| tracing::warn!(error = ?e, "playlist_details_fetch_failed"))?;
     let tracks_enum = playlist
         .tracks

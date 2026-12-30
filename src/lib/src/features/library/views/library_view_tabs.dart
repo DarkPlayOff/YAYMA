@@ -733,73 +733,14 @@ class _PlaylistCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        AspectRatio(
-          aspectRatio: 1,
-          child: M3EButton(
-            onPressed: () => navigateTo(
-              AppSection.playlist,
-              '${playlist.uid}:${playlist.kind}',
-            ),
-            style: M3EButtonStyle.text,
-            semanticLabel: '${playlist.title}, ${playlist.trackCount} треков',
-            // The button is the cover only, so the highlight stops at the
-            // square and the title below stays plain.
-            decoration: const M3EButtonDecoration(
-              padding: EdgeInsets.zero,
-              minimumSize: Size.zero,
-              borderRadius: AppRadius.md,
-              hoveredRadius: AppRadius.md,
-              pressedRadius: AppRadius.md,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppRadius.md),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.4),
-                    blurRadius: 12,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-              ),
-              // The button centers its child at intrinsic size; stretch the
-              // cover to the whole tile.
-              child: SizedBox.expand(
-                child: AppCover(
-                  coverUrl: playlist.coverUrl,
-                  size: 200,
-                  borderRadius: AppRadius.md,
-                ),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          playlist.title,
-          style: TextStyle(
-            color: cs.onSurface,
-            fontWeight: FontWeight.bold,
-            fontSize: 16,
-          ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        const SizedBox(height: 4),
-        Text(
-          '${playlist.trackCount} треков',
-          style: TextStyle(
-            color: cs.onSurface.withValues(alpha: 0.38),
-            fontSize: 13,
-          ),
-        ),
-      ],
+    // Same card (and slanted cover shape) as album cards in _LikedAlbumsTab.
+    return CommonMediaCard(
+      title: playlist.title,
+      subtitle: '${playlist.trackCount} треков',
+      coverUrl: playlist.coverUrl,
+      mirrorCoverShape: true,
+      onTap: () =>
+          navigateTo(AppSection.playlist, '${playlist.uid}:${playlist.kind}'),
     );
   }
 }

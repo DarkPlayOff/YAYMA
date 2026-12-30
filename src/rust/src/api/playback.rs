@@ -134,8 +134,8 @@ impl AppContext {
 
     /// Plays the playlist `kind` (system kinds included, e.g. 3 = liked
     /// tracks).
-    pub async fn play_playlist(&self, kind: u32) -> Result<(), AppError> {
-        crate::playback::play_playlist(self, kind).await
+    pub async fn play_playlist(&self, uid: i64, kind: u32) -> Result<(), AppError> {
+        crate::playback::play_playlist(self, uid, kind).await
     }
 
     /// Plays `track_id` inside `album_id` as the playback context.
@@ -144,8 +144,13 @@ impl AppContext {
     }
 
     /// Plays `track_id` inside the playlist `kind` as the playback context.
-    pub async fn play_playlist_track(&self, kind: u32, track_id: String) -> Result<(), AppError> {
-        crate::playback::play_playlist_track(self, kind, track_id).await
+    pub async fn play_playlist_track(
+        &self,
+        uid: i64,
+        kind: u32,
+        track_id: String,
+    ) -> Result<(), AppError> {
+        crate::playback::play_playlist_track(self, uid, kind, track_id).await
     }
 
     /// Plays `track_id` inside the artist page as the playback context.

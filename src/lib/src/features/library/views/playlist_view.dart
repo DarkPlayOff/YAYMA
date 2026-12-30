@@ -66,6 +66,7 @@ class _PlaylistViewState extends State<PlaylistView> {
       final query = _searchQuery.value;
 
       final result = await ctx.getPlaylistDetails(
+        uid: u,
         kind: k,
         query: query.isEmpty ? null : query,
       );
@@ -189,6 +190,11 @@ class _PlaylistContentState extends State<_PlaylistContent> {
     }
   }
 
+  // Foreign playlists (from search) are read-only in this view: every edit
+  // action addresses the signed-in account by `kind` only, which would hit
+  // our own playlist sharing that kind.
+  bool get _isOwn => widget.playlist.uid == accountSignal.value?.uid;
+
   Future<void> _handleUpload(BuildContext context) async {
     final files = await FilePicker.pickFiles(
       type: FileType.custom,
@@ -247,26 +253,28 @@ class _PlaylistContentState extends State<_PlaylistContent> {
           label: 'Моя волна по плейлисту',
           icon: Icons.waves_rounded,
         ),
-        const TrackSheetAction(
-          value: 'rename',
-          label: 'Переименовать',
-          icon: Icons.edit_rounded,
-        ),
-        TrackSheetAction(
-          value: 'visibility',
-          label: widget.playlist.isPublic
-              ? 'Сделать приватным'
-              : 'Сделать публичным',
-          icon: widget.playlist.isPublic
-              ? Icons.lock_outline_rounded
-              : Icons.public_rounded,
-        ),
-        TrackSheetAction(
-          value: 'delete',
-          label: 'Удалить плейлист',
-          icon: Icons.delete_forever_rounded,
-          color: Theme.of(context).colorScheme.error,
-        ),
+        if (_isOwn) ...[
+          const TrackSheetAction(
+            value: 'rename',
+            label: 'Переименовать',
+            icon: Icons.edit_rounded,
+          ),
+          TrackSheetAction(
+            value: 'visibility',
+            label: widget.playlist.isPublic
+                ? 'Сделать приватным'
+                : 'Сделать публичным',
+            icon: widget.playlist.isPublic
+                ? Icons.lock_outline_rounded
+                : Icons.public_rounded,
+          ),
+          TrackSheetAction(
+            value: 'delete',
+            label: 'Удалить плейлист',
+            icon: Icons.delete_forever_rounded,
+            color: Theme.of(context).colorScheme.error,
+          ),
+        ],
       ],
       onSelected: (value) => unawaited(_handlePlaylistAction(value)),
     );
@@ -318,6 +326,7 @@ class _PlaylistContentState extends State<_PlaylistContent> {
     final cs = Theme.of(context).colorScheme;
     final searchActive = widget.searchController.text.isNotEmpty;
     final isMobile = AppPlatform.isMobile;
+    final isOwn = _isOwn;
 
     return CommonDetailSliverLayout(
       onRefresh: widget.refresh,
@@ -343,26 +352,28 @@ class _PlaylistContentState extends State<_PlaylistContent> {
                     label: 'Моя волна по плейлисту',
                     icon: Icons.waves_rounded,
                   ),
-                  const AppContextMenuItem(
-                    value: 'rename',
-                    label: 'Переименовать',
-                    icon: Icons.edit_rounded,
-                  ),
-                  AppContextMenuItem(
-                    value: 'visibility',
-                    label: widget.playlist.isPublic
-                        ? 'Сделать приватным'
-                        : 'Сделать публичным',
-                    icon: widget.playlist.isPublic
-                        ? Icons.lock_outline_rounded
-                        : Icons.public_rounded,
-                  ),
-                  AppContextMenuItem(
-                    value: 'delete',
-                    label: 'Удалить плейлист',
-                    icon: Icons.delete_forever_rounded,
-                    color: cs.error,
-                  ),
+                  if (isOwn) ...[
+                    const AppContextMenuItem(
+                      value: 'rename',
+                      label: 'Переименовать',
+                      icon: Icons.edit_rounded,
+                    ),
+                    AppContextMenuItem(
+                      value: 'visibility',
+                      label: widget.playlist.isPublic
+                          ? 'Сделать приватным'
+                          : 'Сделать публичным',
+                      icon: widget.playlist.isPublic
+                          ? Icons.lock_outline_rounded
+                          : Icons.public_rounded,
+                    ),
+                    AppContextMenuItem(
+                      value: 'delete',
+                      label: 'Удалить плейлист',
+                      icon: Icons.delete_forever_rounded,
+                      color: cs.error,
+                    ),
+                  ],
                 ],
                 child: IconButton(
                   icon: Icon(
@@ -380,8 +391,10 @@ class _PlaylistContentState extends State<_PlaylistContent> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
-                      onPressed: () =>
-                          PlaybackController.playPlaylist(widget.playlist.kind),
+                      onPressed: () => PlaybackController.playPlaylist(
+                        widget.playlist.uid,
+                        widget.playlist.kind,
+                      ),
                       icon: const Icon(
                         Icons.play_arrow_rounded,
                         semanticLabel: 'Слушать',
@@ -394,21 +407,23 @@ class _PlaylistContentState extends State<_PlaylistContent> {
                         side: BorderSide(color: cs.outlineVariant),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      onPressed: () => _handleUpload(context),
-                      icon: const Icon(
-                        Icons.upload_rounded,
-                        semanticLabel: 'Загрузить трек',
+                    if (isOwn) ...[
+                      const SizedBox(width: 8),
+                      IconButton(
+                        onPressed: () => _handleUpload(context),
+                        icon: const Icon(
+                          Icons.upload_rounded,
+                          semanticLabel: 'Загрузить трек',
+                        ),
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size(64, 56),
+                          iconSize: 26,
+                          backgroundColor: cs.onSurface.withValues(alpha: 0.1),
+                          foregroundColor: cs.onSurface,
+                          side: BorderSide(color: cs.outlineVariant),
+                        ),
                       ),
-                      style: IconButton.styleFrom(
-                        minimumSize: const Size(64, 56),
-                        iconSize: 26,
-                        backgroundColor: cs.onSurface.withValues(alpha: 0.1),
-                        foregroundColor: cs.onSurface,
-                        side: BorderSide(color: cs.outlineVariant),
-                      ),
-                    ),
+                    ],
                     const SizedBox(width: 8),
                     DownloadTargetMenu(
                       compact: true,
@@ -420,24 +435,28 @@ class _PlaylistContentState extends State<_PlaylistContent> {
               ]
             : [
                 M3EButton.icon(
-                  onPressed: () =>
-                      PlaybackController.playPlaylist(widget.playlist.kind),
+                  onPressed: () => PlaybackController.playPlaylist(
+                    widget.playlist.uid,
+                    widget.playlist.kind,
+                  ),
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: const Text('Слушать'),
                   size: M3EButtonSize.md,
                 ),
-                const SizedBox(width: 12),
-                M3EButton.icon(
-                  onPressed: () => _handleUpload(context),
-                  icon: const Icon(Icons.upload_rounded),
-                  label: const Text('Загрузить трек'),
-                  style: M3EButtonStyle.outlined,
-                  size: M3EButtonSize.md,
-                  decoration: M3EButtonDecoration.styleFrom(
-                    backgroundColor: cs.onSurface.withValues(alpha: 0.1),
-                    foregroundColor: cs.onSurface,
+                if (isOwn) ...[
+                  const SizedBox(width: 12),
+                  M3EButton.icon(
+                    onPressed: () => _handleUpload(context),
+                    icon: const Icon(Icons.upload_rounded),
+                    label: const Text('Загрузить трек'),
+                    style: M3EButtonStyle.outlined,
+                    size: M3EButtonSize.md,
+                    decoration: M3EButtonDecoration.styleFrom(
+                      backgroundColor: cs.onSurface.withValues(alpha: 0.1),
+                      foregroundColor: cs.onSurface,
+                    ),
                   ),
-                ),
+                ],
                 const SizedBox(width: 12),
                 DownloadTargetMenu(
                   compact: false,
@@ -502,7 +521,7 @@ class _PlaylistContentState extends State<_PlaylistContent> {
               ),
             ),
           )
-        else if (searchActive)
+        else if (searchActive || !isOwn)
           SliverM3ESegmentedList(
             haptic: M3EHapticFeedback.light,
             itemCount: _localTracks.length,
@@ -518,6 +537,7 @@ class _PlaylistContentState extends State<_PlaylistContent> {
                 track: track,
                 index: index,
                 playlist: widget.playlist,
+                canEdit: isOwn,
                 onRemove: () async {
                   final success = await removeTrackFromPlaylistAction(
                     widget.playlist.kind,
@@ -637,6 +657,7 @@ class _TrackTile extends StatelessWidget {
   final PlaylistDetailsDto playlist;
   final VoidCallback onRemove;
   final bool dragEnabled;
+  final bool canEdit;
 
   const _TrackTile({
     required this.track,
@@ -644,6 +665,7 @@ class _TrackTile extends StatelessWidget {
     required this.playlist,
     required this.onRemove,
     this.dragEnabled = false,
+    this.canEdit = true,
   });
 
   @override
@@ -679,17 +701,21 @@ class _TrackTile extends StatelessWidget {
         style: TextStyle(color: cs.onSurface.withValues(alpha: 0.38)),
       ),
       hoverActions: [
-        IconButton(
-          icon: Icon(
-            Icons.playlist_remove_rounded,
-            color: cs.error,
-            semanticLabel: 'Удалить из плейлиста',
+        if (canEdit)
+          IconButton(
+            icon: Icon(
+              Icons.playlist_remove_rounded,
+              color: cs.error,
+              semanticLabel: 'Удалить из плейлиста',
+            ),
+            onPressed: onRemove,
           ),
-          onPressed: onRemove,
-        ),
       ],
-      onTap: () =>
-          PlaybackController.playPlaylistTrack(playlist.kind, track.id),
+      onTap: () => PlaybackController.playPlaylistTrack(
+        playlist.uid,
+        playlist.kind,
+        track.id,
+      ),
       onTitleTap: () {
         if (track.albumId != null) {
           navigateTo(AppSection.album, track.albumId?.toString());

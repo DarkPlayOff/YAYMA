@@ -140,10 +140,15 @@ impl YandexProvider {
 
     pub async fn fetch_playlist_context(
         &self,
+        uid: i64,
         kind: u32,
         track_id: Option<String>,
     ) -> ContextResult {
-        let playlist = self.api.fetch_playlist(kind).await?;
+        let playlist = if uid > 0 {
+            self.api.fetch_playlist_for_owner(uid as u64, kind).await?
+        } else {
+            self.api.fetch_playlist(kind).await?
+        };
         self.fetch_playlist_generic(
             playlist,
             track_id,

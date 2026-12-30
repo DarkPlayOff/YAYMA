@@ -46,9 +46,16 @@ impl ApiService {
     }
 
     pub async fn fetch_playlist(&self, kind: u32) -> Result<Playlist> {
+        self.fetch_playlist_for_owner(self.user_id, kind).await
+    }
+
+    /// Fetch a playlist by its owner's uid — search returns other users'
+    /// public playlists, whose `kind` alone would resolve to our own
+    /// playlist (or nothing) under `self.user_id`.
+    pub async fn fetch_playlist_for_owner(&self, owner_uid: u64, kind: u32) -> Result<Playlist> {
         self.fetch_first(
             self.client.get_playlists(
-                &GetPlaylistsOptions::new(self.user_id)
+                &GetPlaylistsOptions::new(owner_uid)
                     .kinds([kind])
                     .with_tracks(true),
             ),
