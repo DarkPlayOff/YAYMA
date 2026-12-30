@@ -73,6 +73,7 @@ src/android/app/.cxx/
 src/rust/src/frb_generated.rs
 src/rust/target/
 .vscode/.codegen-stamp
+.vscode/.buildrunner-stamp
 src/lib/src/rust/app/context.dart
 src/lib/src/rust/audio/signals.dart
 src/lib/src/rust/lib.dart
