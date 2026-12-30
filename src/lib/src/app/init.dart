@@ -58,6 +58,7 @@ class AppInit {
         vibeVisibleSignal.value = settings.vibeAnimationEnabled;
         setVibeRenderScale(settings.vibeRenderScale);
         vibeStyleSignal.value = settings.vibeStyle;
+        setVibeWaveScale(settings.vibeWaveScale);
         crossfadeEnabledSignal.value = settings.crossfadeEnabled;
         aiContentReductionSignal.value = settings.aiContentReduction;
         fckEnabledSignal.value = settings.spoofEnabled;

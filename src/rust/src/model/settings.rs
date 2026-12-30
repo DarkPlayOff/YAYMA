@@ -9,6 +9,11 @@ pub(crate) const MIN_VIBE_RENDER_SCALE: f64 = 0.25;
 pub(crate) const MAX_VIBE_RENDER_SCALE: f64 = 0.75;
 pub(crate) const DEFAULT_VIBE_RENDER_SCALE: f64 = 0.50;
 
+/// Wave shader blob size bounds, as a multiplier of the default size.
+pub(crate) const MIN_VIBE_WAVE_SCALE: f64 = 0.5;
+pub(crate) const MAX_VIBE_WAVE_SCALE: f64 = 2.0;
+pub(crate) const DEFAULT_VIBE_WAVE_SCALE: f64 = 1.0;
+
 /// Default room server baked into the build. `--dart-define=YAYMA_ROOM_SERVER`
 /// still overrides it once at startup through `configure_room_server_default`.
 pub(crate) const DEFAULT_ROOM_SERVER: &str =
@@ -30,6 +35,8 @@ pub struct InitialSettingsDto {
     pub vibe_render_scale: f64,
     /// Which background shader to show.
     pub vibe_style: VibeStyle,
+    /// Wave shader blob size, 0.5..=2.0 multiplier of the default size.
+    pub vibe_wave_scale: f64,
     /// Crossfade toggle: on = fixed-length overlap, off = strict gapless.
     pub crossfade_enabled: bool,
     /// "Меньше ИИ": fewer AI-generated tracks in recommendations.
@@ -57,6 +64,7 @@ pub(crate) fn default_initial_settings() -> InitialSettingsDto {
         vibe_animation_enabled: true,
         vibe_render_scale: DEFAULT_VIBE_RENDER_SCALE,
         vibe_style: VibeStyle::Aurora,
+        vibe_wave_scale: DEFAULT_VIBE_WAVE_SCALE,
         crossfade_enabled: true,
         ai_content_reduction: false,
         room_server: String::new(),

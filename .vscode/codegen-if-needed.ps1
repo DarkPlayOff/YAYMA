@@ -1,7 +1,19 @@
+param([switch]$Force)
+
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $srcRoot = Join-Path $repoRoot "src"
+
+# Codegen derives the library stem via cargo metadata. With no default
+# toolchain, rustup fails from src/ (the pin lives in rust/) and the stem
+# silently falls back to UNKNOWN, breaking the loader (UNKNOWN.dll).
+if (-not $env:RUSTUP_TOOLCHAIN) {
+    $toolchainToml = Get-Content (Join-Path $srcRoot "rust\rust-toolchain.toml") -Raw
+    if ($toolchainToml -match 'channel\s*=\s*"([^"]+)"') {
+        $env:RUSTUP_TOOLCHAIN = $Matches[1]
+    }
+}
 $frbStampFile = Join-Path $PSScriptRoot ".codegen-stamp"
 $runnerStampFile = Join-Path $PSScriptRoot ".buildrunner-stamp"
 
@@ -38,7 +50,7 @@ if (Test-Path $modelsDir) {
         Where-Object { $_.Name -notmatch '\.(g|freezed)\.dart$' }
 }
 
-$needsFrb = Test-NeedsRun $frbStampFile $frbWatched
+$needsFrb = $Force -or (Test-NeedsRun $frbStampFile $frbWatched)
 # A FRB re-run rewrites the runner inputs, so it always forces build_runner.
 $needsRunner = $needsFrb -or (Test-NeedsRun $runnerStampFile $runnerWatched)
 

@@ -47,7 +47,7 @@ Future<List<Color>> coverTint({
   int pixels = 300,
 }) {
   final url = coverUrl ?? localUri?.toString();
-  if (url == null) return Future.value(const []);
+  if (url == null) return Future.syncValue(const []);
   final requestUrl = localUri != null && localUri.scheme == 'file'
       ? url
       : resolveCoverUrl(url, pixels);

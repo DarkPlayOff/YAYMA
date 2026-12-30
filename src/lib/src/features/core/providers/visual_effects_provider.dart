@@ -7,10 +7,13 @@ export 'package:yayma/src/rust_models.dart' show VibeStyle;
 
 const double minVibeRenderScale = 0.25;
 const double maxVibeRenderScale = 0.75;
+const double minVibeWaveScale = 0.5;
+const double maxVibeWaveScale = 2;
 
 final FlutterSignal<bool> vibeVisibleSignal = signal(true);
 final FlutterSignal<double> vibeRenderScaleSignal = signal(0.50);
 final FlutterSignal<VibeStyle> vibeStyleSignal = signal(VibeStyle.aurora);
+final FlutterSignal<double> vibeWaveScaleSignal = signal(1);
 
 /// Sets [vibeRenderScaleSignal], clamped to
 /// [minVibeRenderScale]..[maxVibeRenderScale] so direct assignments and
@@ -20,6 +23,11 @@ void setVibeRenderScale(double value) {
     minVibeRenderScale,
     maxVibeRenderScale,
   );
+}
+
+/// Sets [vibeWaveScaleSignal], clamped like [setVibeRenderScale].
+void setVibeWaveScale(double value) {
+  vibeWaveScaleSignal.value = value.clamp(minVibeWaveScale, maxVibeWaveScale);
 }
 
 extension VibeStyleLabel on VibeStyle {

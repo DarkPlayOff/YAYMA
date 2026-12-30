@@ -69,6 +69,11 @@ impl AppContext {
         crate::settings::set_vibe_render_scale(self, scale).await
     }
 
+    /// Sets the wave shader blob size (clamped to 0.5..=2.0) and persists it.
+    pub async fn set_vibe_wave_scale(&self, scale: f64) -> Result<(), AppError> {
+        crate::settings::set_vibe_wave_scale(self, scale).await
+    }
+
     /// Selects the vibe background shader style and persists it.
     pub async fn set_vibe_style(&self, style: VibeStyle) -> Result<(), AppError> {
         crate::settings::set_vibe_style(self, style).await

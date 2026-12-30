@@ -90,10 +90,10 @@ class _SettingsViewState extends State<SettingsView> {
       return await ctx.customTitlebarEnabled();
     });
     _autoHideNavbarSignal = futureSignal(
-      () => Future.value(autoHideNavbarSignal.value),
+      () => Future.syncValue(autoHideNavbarSignal.value),
     );
     _closeToTraySignal = futureSignal(
-      () => Future.value(closeToTraySignal.value),
+      () => Future.syncValue(closeToTraySignal.value),
     );
     _updateCheckSignal = futureSignal(() async {
       final ctx = appContextSignal.value;
@@ -157,6 +157,12 @@ class _SettingsViewState extends State<SettingsView> {
     await runRustAction((ctx) => ctx.setVibeRenderScale(scale: normalized));
   }
 
+  Future<void> _saveVibeWaveScale(double scale) async {
+    final normalized = scale.clamp(minVibeWaveScale, maxVibeWaveScale);
+    vibeWaveScaleSignal.value = normalized;
+    await runRustAction((ctx) => ctx.setVibeWaveScale(scale: normalized));
+  }
+
   Future<void> _saveVibeStyle(VibeStyle style) async {
     vibeStyleSignal.value = style;
     await runRustAction((ctx) => ctx.setVibeStyle(style: style));
@@ -169,8 +175,15 @@ class _SettingsViewState extends State<SettingsView> {
   };
 
   Future<void> _pickPath() async {
-    final result = await FilePicker.getDirectoryPath();
-    if (result == null) return;
+    final uri = await FilePicker.pickDirectory();
+    if (uri == null) return;
+    // Rust stores a plain filesystem path; Android's content:// tree URI
+    // can't be used as one, so reject it instead of saving a broken path.
+    if (uri.scheme != 'file') {
+      showAppError('На Android выбор папки пока не поддерживается');
+      return;
+    }
+    final result = uri.toFilePath();
     final ok = await runRustAction((ctx) => ctx.setDownloadPath(path: result));
     if (ok) unawaited(_pathSignal.refresh());
   }

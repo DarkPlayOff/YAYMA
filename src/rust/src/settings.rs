@@ -6,7 +6,8 @@ use crate::app::AppContext;
 use crate::app::settings::parse_setting;
 use crate::error::AppError;
 use crate::model::settings::{
-    DEFAULT_VIBE_RENDER_SCALE, MAX_VIBE_RENDER_SCALE, MIN_VIBE_RENDER_SCALE,
+    DEFAULT_VIBE_RENDER_SCALE, DEFAULT_VIBE_WAVE_SCALE, MAX_VIBE_RENDER_SCALE,
+    MAX_VIBE_WAVE_SCALE, MIN_VIBE_RENDER_SCALE, MIN_VIBE_WAVE_SCALE,
     default_initial_settings,
 };
 use crate::model::{InitialSettingsDto, VibeStyle};
@@ -47,6 +48,9 @@ fn from_map(settings: &HashMap<String, String>) -> InitialSettingsDto {
         vibe_style: parse_setting::<String>(settings, "vibe_style")
             .and_then(|s| VibeStyle::parse(&s))
             .unwrap_or(defaults.vibe_style),
+        vibe_wave_scale: parse_setting::<f64>(settings, "vibe_wave_scale")
+            .unwrap_or(DEFAULT_VIBE_WAVE_SCALE)
+            .clamp(MIN_VIBE_WAVE_SCALE, MAX_VIBE_WAVE_SCALE),
         crossfade_enabled: parse_setting(settings, "crossfade_enabled")
             .unwrap_or(defaults.crossfade_enabled),
         ai_content_reduction: parse_setting(settings, "ai_content_reduction")
@@ -116,6 +120,11 @@ pub async fn set_vibe_animation_enabled(ctx: &AppContext, enabled: bool) -> Resu
 pub async fn set_vibe_render_scale(ctx: &AppContext, scale: f64) -> Result<(), AppError> {
     let scale = scale.clamp(MIN_VIBE_RENDER_SCALE, MAX_VIBE_RENDER_SCALE);
     save_setting(ctx, "vibe_render_scale", &scale).await
+}
+
+pub async fn set_vibe_wave_scale(ctx: &AppContext, scale: f64) -> Result<(), AppError> {
+    let scale = scale.clamp(MIN_VIBE_WAVE_SCALE, MAX_VIBE_WAVE_SCALE);
+    save_setting(ctx, "vibe_wave_scale", &scale).await
 }
 
 pub async fn set_vibe_style(ctx: &AppContext, style: VibeStyle) -> Result<(), AppError> {

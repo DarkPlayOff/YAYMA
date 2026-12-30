@@ -443,6 +443,7 @@ class _WaveBackgroundState extends State<WaveBackground> {
               snowClock: _snowClock,
               devicePixelRatio: _devicePixelRatio,
               renderScale: vibeRenderScaleSignal.value,
+              waveScale: vibeWaveScaleSignal.value,
             ),
           ),
         );
@@ -458,6 +459,7 @@ class PixelPerfectVibePainter extends CustomPainter {
   final double Function() snowClock;
   final double devicePixelRatio;
   final double renderScale;
+  final double waveScale;
   // One entry per curtain layer (back to front), aurora only.
   static const _curtainX = [-0.7, 0.1, 0.9];
   static const _curtainY = [0.45, 0.02, -0.35];
@@ -480,6 +482,7 @@ class PixelPerfectVibePainter extends CustomPainter {
     required this.snowClock,
     required this.devicePixelRatio,
     required this.renderScale,
+    required this.waveScale,
   }) : super(repaint: signal);
 
   final Paint _shaderPaint = Paint();
@@ -504,7 +507,10 @@ class PixelPerfectVibePainter extends CustomPainter {
     final lowH = lowHeight.toDouble();
 
     // Normalized screen coords expected by the shader: y in [-1, 1].
-    final viewScale = style == VibeStyle.wave ? _waveViewScale : 1.0;
+    // Bigger wave view scale squeezes the unit space, so blobs grow on screen.
+    final viewScale = style == VibeStyle.wave
+        ? _waveViewScale * waveScale
+        : 1.0;
     final f = 1.0 / (math.min(lowW, lowH) * viewScale);
     // Snow ignores the tick clock (it is warped by the bass), see _snowClock.
     final snow = style == VibeStyle.snow;
@@ -623,6 +629,7 @@ class PixelPerfectVibePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant PixelPerfectVibePainter oldDelegate) =>
       oldDelegate.renderScale != renderScale ||
+      oldDelegate.waveScale != waveScale ||
       oldDelegate.devicePixelRatio != devicePixelRatio ||
       oldDelegate.style != style ||
       oldDelegate.shader != shader;

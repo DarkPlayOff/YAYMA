@@ -12,6 +12,15 @@ void main() {
     expect(vibeRenderScaleSignal.value, 0.5);
   });
 
+  test('setVibeWaveScale clamps to min/max vibe wave scale', () {
+    setVibeWaveScale(0.1);
+    expect(vibeWaveScaleSignal.value, minVibeWaveScale);
+    setVibeWaveScale(3);
+    expect(vibeWaveScaleSignal.value, maxVibeWaveScale);
+    setVibeWaveScale(1);
+    expect(vibeWaveScaleSignal.value, 1);
+  });
+
   test('searchDebounceDelay is 300ms', () {
     expect(searchDebounceDelay, const Duration(milliseconds: 300));
   });

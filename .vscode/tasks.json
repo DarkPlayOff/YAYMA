@@ -19,7 +19,7 @@
         {
             "label": "generate-code (force)",
             "type": "shell",
-            "command": "flutter_rust_bridge_codegen generate; dart run build_runner build",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/.vscode/codegen-if-needed.ps1\" -Force",
             "options": {
                 "cwd": "${workspaceFolder}/src"
             },

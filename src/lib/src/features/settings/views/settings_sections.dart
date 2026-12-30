@@ -110,6 +110,37 @@ extension _SettingsSections on _SettingsViewState {
           },
         ),
         const SizedBox(height: 8),
+        SignalBuilder(
+          builder: (context) {
+            if (vibeStyleSignal.value != VibeStyle.wave) {
+              return const SizedBox.shrink();
+            }
+            final scale = vibeWaveScaleSignal.value;
+            return _SettingItem(
+              title: 'Размер шейдера',
+              subtitle: 'Чем больше, тем крупнее пятна света',
+              icon: Icons.zoom_in_rounded,
+              onTap: () {},
+              trailing: SizedBox(
+                width: isNarrow ? 120 : 200,
+                child: M3ESlider(
+                  value: scale,
+                  min: minVibeWaveScale,
+                  max: maxVibeWaveScale,
+                  divisions: 6,
+                  label: '${(scale * 100).round()}%',
+                  onChanged: vibeVisibleSignal.value
+                      ? (value) {
+                          vibeWaveScaleSignal.value = value;
+                        }
+                      : null,
+                  onChangeEnd: (value) => unawaited(_saveVibeWaveScale(value)),
+                ),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 8),
       ],
     ];
   }

@@ -356,7 +356,7 @@ Future<bool> _runIdAction<T>(
   Future<void> Function(AppContext ctx, T id) action,
 ) {
   final id = parse(rawId);
-  if (id == null) return Future.value(false);
+  if (id == null) return Future.syncValue(false);
   return runRustAction((ctx) => action(ctx, id));
 }
 
