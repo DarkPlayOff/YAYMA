@@ -70,6 +70,9 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer>
 
   /// Publishes the plate rect for the full player to collapse into.
   void _syncPlateRect() {
+    // Mid-swipe the plate is collapsed to 80px; that is not the resting
+    // geometry the full player collapses into.
+    if (_dragOffset.value != 0) return;
     final box = _plateKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     final rect = box.localToGlobal(Offset.zero) & box.size;
@@ -148,7 +151,9 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer>
     _dragAnimation =
         AnimationController(vsync: this, duration: _dragAnimationDuration)
           ..addListener(() {
-            _dragOffset.value = _dragTween.transform(_dragAnimation.value);
+            _dragOffset.value = _dragTween.transform(
+              Curves.easeOutCubic.transform(_dragAnimation.value),
+            );
           });
     _dragTween = Tween<double>(begin: 0, end: 0);
   }
@@ -309,12 +314,20 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer>
                             .clamp(0.0, 1.0);
                         final buttonOpacity = (1.0 - dragOffset.abs() / 100)
                             .clamp(0.0, 1.0);
-                        return Transform.translate(
-                          offset: Offset(dragOffset, 0),
+                        // Collapse, don't slide: the plate shrinks to 80px
+                        // anchored to the edge it was dragged towards.
+                        final slideTranslation = dragOffset > 0
+                            ? dragOffset
+                            : 0.0;
+                        final slideWidth = (defaultWidth - dragOffset.abs())
+                            .clamp(80.0, defaultWidth);
+                        return Positioned(
+                          left: slideTranslation,
+                          top: 0,
+                          width: slideWidth,
+                          height: barHeight,
                           child: Container(
                             key: _plateKey,
-                            width: defaultWidth,
-                            height: barHeight,
                             decoration: BoxDecoration(
                               color: surface.color,
                               borderRadius: BorderRadius.circular(
