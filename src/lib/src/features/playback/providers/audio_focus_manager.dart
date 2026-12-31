@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/app/app_platform.dart';
 import 'package:yayma/src/features/core/services/app_logger.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 
@@ -301,6 +302,12 @@ class AudioFocusManager {
         // Keep the session active during transient interruption so the
         // matching focus-gain callback can arrive.
         if (_stateMachine.transientPauseActive || !_sessionActive) return;
+        // iOS: deactivating the session stops the CoreAudio unit under the
+        // rodio/cpal stream, and unpausing the player does not restart it —
+        // playback then hangs silent (progress frozen, next track dead too).
+        // Keep the session active for the engine's lifetime; the paused
+        // player already yields silence. Android still releases focus.
+        if (AppPlatform.isIOS) return;
         await session.setActive(false);
         _sessionActive = false;
       }

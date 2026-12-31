@@ -192,6 +192,7 @@ class _AppLayoutState extends State<AppLayout>
                       ),
                     ),
                   ),
+                  _buildEdgeSwipeBack(),
                   _buildFullPlayerOverlay(),
                 ],
               ),
@@ -199,6 +200,32 @@ class _AppLayoutState extends State<AppLayout>
           ),
         );
       },
+    );
+  }
+
+  /// iOS back-swipe for the signal-driven nav stack. The root route cannot
+  /// pop (`isFirst`), so Flutter never delivers the system edge gesture
+  /// here; watch the left edge ourselves and run the same goBack() the
+  /// back button and Android predictive back use. Gated to iOS because
+  /// Android already delivers predictive back events handled above.
+  Widget _buildEdgeSwipeBack() {
+    if (!AppPlatform.isIOS) return const SizedBox.shrink();
+    return Positioned(
+      left: 0,
+      top: 0,
+      bottom: 0,
+      width: 24,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0) < 300) return;
+          if (!canGoBackSignal.value || mobileFullPlayerOpenSignal.value) {
+            return;
+          }
+          if (Navigator.of(context).canPop()) return;
+          goBack();
+        },
+      ),
     );
   }
 

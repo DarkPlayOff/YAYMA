@@ -36,9 +36,12 @@ pub mod util;
 // probing), which the iOS compiler-rt archive does not provide. A no-op
 // stub resolves the link; probing is only an early guard-page fault.
 #[cfg(target_os = "ios")]
-#[used]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn __chkstk_darwin() {}
+
+#[cfg(target_os = "ios")]
+#[used]
+static __CHKSTK_DARWIN_REF: extern "C" fn() = __chkstk_darwin;
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]

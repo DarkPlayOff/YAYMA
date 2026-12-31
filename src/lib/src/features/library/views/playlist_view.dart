@@ -676,7 +676,10 @@ class _TrackTile extends StatelessWidget {
       color: cs.onSurface.withValues(alpha: 0.38),
       size: 20,
     );
-    final dragHandle = dragEnabled
+    // No grip dots in read-only (foreign) playlists — nothing to reorder.
+    final dragHandle = !canEdit
+        ? const SizedBox.shrink()
+        : dragEnabled
         ? ReorderableDragStartListener(index: index, child: dragIndicator)
         : dragIndicator;
     return CommonTrackTile(
