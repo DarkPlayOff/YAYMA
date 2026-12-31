@@ -6,8 +6,6 @@ use crate::app::initialize_infrastructure;
 /// Dart calls [`init_app_infrastructure`] with the real data directory.
 #[flutter_rust_bridge::frb(init)]
 pub fn init_app() {
-    // Before any reqwest/tungstenite client is built anywhere in the app.
-    crate::util::tls::ensure_crypto_provider();
     initialize_infrastructure(None);
 }
 

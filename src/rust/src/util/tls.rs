@@ -30,28 +30,11 @@ const RUSSIAN_TRUSTED_ROOT_CA: &[u8] =
 #[cfg(target_os = "android")]
 const MOZILLA_BUNDLE: &[u8] = include_bytes!("../../../assets/certs/mozilla-cacert.pem");
 
-/// Installs ring as the process-wide rustls crypto provider. reqwest is
-/// built with `rustls-no-provider`, so someone must install one before the
-/// first client is built; called from the FRB init hook and from
-/// [`builder`] (which tests exercise without the init hook).
-// ring's provider is deprecated only for lacking post-quantum key exchange,
-// which none of our TLS endpoints require.
-#[allow(deprecated)]
-pub fn ensure_crypto_provider() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let _ = rustls::crypto::CryptoProvider::install_default(
-            rustls::crypto::ring::default_provider(),
-        );
-    });
-}
-
 /// Base builder for every client talking to Yandex hosts, with the bundled
 /// whitelist roots attached. Desktop merges them into the platform verifier
 /// (system + Mozilla roots keep working); Android falls back to a pinned
 /// Mozilla + extras bundle.
 pub fn builder() -> reqwest::ClientBuilder {
-    ensure_crypto_provider();
     let extra = extra_roots();
     if extra.is_empty() {
         return reqwest::Client::builder();
