@@ -112,7 +112,32 @@ class UpdateService {
     }
   }
 
-  static (String repo, String tag) _releaseRepoTag(AppUpdateInfo info) {
+  /// Single-quotes [value] for PowerShell: a literal `'` inside a
+  /// single-quoted PS string is escaped by doubling it.
+  static String psSingleQuote(String value) =>
+      "'${value.replaceAll("'", "''")}'";
+
+  static bool isApkAssetName(String name) =>
+      name.toLowerCase().endsWith('.apk');
+
+  static bool isWindowsPortableAssetName(String name) {
+    final lower = name.toLowerCase();
+    return lower.contains('windows-x64') && lower.endsWith('.zip');
+  }
+
+  static bool isWindowsInstallerAssetName(String name) {
+    final lower = name.toLowerCase();
+    return lower.contains('windows-setup') && lower.endsWith('.exe');
+  }
+
+  /// Prefers an x64 asset when several match; [assets] must be non-empty.
+  static UpdateAsset pickPreferredAsset(List<UpdateAsset> assets) =>
+      assets.firstWhere(
+        (asset) => asset.name.toLowerCase().contains('x64'),
+        orElse: () => assets.first,
+      );
+
+  static (String repo, String tag) releaseRepoTag(AppUpdateInfo info) {
     final segments = Uri.parse(info.url).pathSegments;
     if (segments.length < 2) {
       throw const UpdateException('Не удалось определить релиз обновления.');
@@ -128,13 +153,9 @@ class UpdateService {
   /// Resolves the release APK that matches this device's ABI. Throws an
   /// [UpdateException] with a user-facing message when it can't be resolved.
   static Future<UpdateAsset> resolveApkAsset(AppUpdateInfo info) async {
-    final (repo, tag) = _releaseRepoTag(info);
+    final (repo, tag) = releaseRepoTag(info);
 
-    final assets = await _fetchReleaseAssets(
-      repo,
-      tag,
-      (name) => name.endsWith('.apk'),
-    );
+    final assets = await _fetchReleaseAssets(repo, tag, isApkAssetName);
     if (assets.isEmpty) {
       throw const UpdateException('В релизе не найдено файлов APK.');
     }
@@ -164,18 +185,18 @@ class UpdateService {
   static Future<UpdateAsset> resolveWindowsPortableAsset(
     AppUpdateInfo info,
   ) async {
-    final (repo, tag) = _releaseRepoTag(info);
+    final (repo, tag) = releaseRepoTag(info);
     final assets = await _fetchReleaseAssets(
       repo,
       tag,
-      (name) => name.contains('windows-x64') && name.endsWith('.zip'),
+      isWindowsPortableAssetName,
     );
     if (assets.isEmpty) {
       throw const UpdateException(
         'В релизе не найден портативный архив для Windows.',
       );
     }
-    return assets.first;
+    return pickPreferredAsset(assets);
   }
 
   /// Resolves the Windows Inno Setup installer asset of the release
@@ -183,16 +204,16 @@ class UpdateService {
   static Future<UpdateAsset> resolveWindowsInstallerAsset(
     AppUpdateInfo info,
   ) async {
-    final (repo, tag) = _releaseRepoTag(info);
+    final (repo, tag) = releaseRepoTag(info);
     final assets = await _fetchReleaseAssets(
       repo,
       tag,
-      (name) => name.contains('windows-setup') && name.endsWith('.exe'),
+      isWindowsInstallerAssetName,
     );
     if (assets.isEmpty) {
       throw const UpdateException('В релизе не найден установщик для Windows.');
     }
-    return assets.first;
+    return pickPreferredAsset(assets);
   }
 
   static Future<List<UpdateAsset>> _fetchReleaseAssets(
@@ -288,6 +309,12 @@ class UpdateService {
           received += chunk.length;
           onProgress?.call(total > 0 ? (received / total).clamp(0, 1) : null);
         }
+        // A cleanly-closed but truncated body must not reach the installer.
+        if (total > 0 && received != total) {
+          throw HttpException(
+            'Downloaded update is incomplete ($received of $total bytes)',
+          );
+        }
         await sink.flush();
         await sink.close();
       } on Object {
@@ -308,20 +335,44 @@ class UpdateService {
     }
   }
 
-  /// Launches the downloaded Inno Setup installer silently, then quits so
-  /// Setup can replace the app's files; Setup relaunches the app when done
-  /// (the Run entry in packaging/windows/yayma.iss has no `skipifsilent`).
-  /// May raise a UAC prompt when the install directory needs elevation.
+  /// Launches the downloaded Inno Setup installer silently via a
+  /// PowerShell helper that waits for Setup to finish (Setup may raise a
+  /// UAC prompt and closes this app via /FORCECLOSEAPPLICATIONS, so we
+  /// cannot wait for it ourselves). On success Setup relaunches the app
+  /// (the Run entry in packaging/windows/yayma.iss has no `skipifsilent`);
+  /// on failure the helper relaunches the still-installed old version so
+  /// the user is not left with a silently closed app.
   static Future<void> installWindowsUpdate(String path) async {
     if (!AppPlatform.isWindows) return;
-    await Process.start(path, const [
-      '/VERYSILENT',
-      '/SUPPRESSMSGBOXES',
-      '/FORCECLOSEAPPLICATIONS',
-      '/NORESTART',
+    final exeFile = File(Platform.resolvedExecutable);
+    final tempDir = await getTemporaryDirectory();
+    final scriptPath = '${tempDir.path}\\yayma-update.ps1';
+    final script =
+        '''
+\$ErrorActionPreference = 'Stop'
+\$setupExit = 1
+try {
+  \$setup = Start-Process -FilePath ${psSingleQuote(path)} -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/FORCECLOSEAPPLICATIONS', '/NORESTART' -Wait -PassThru
+  \$setupExit = \$setup.ExitCode
+} catch {
+  \$setupExit = 1
+}
+if (\$setupExit -ne 0) {
+  Start-Process -FilePath ${psSingleQuote(exeFile.path)} -WorkingDirectory ${psSingleQuote(exeFile.parent.path)}
+}
+''';
+    await File(scriptPath).writeAsString(script);
+    await Process.start('powershell.exe', [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-WindowStyle',
+      'Hidden',
+      '-File',
+      scriptPath,
     ], mode: ProcessStartMode.detached);
-    // Give Setup a moment to start before exiting so its file replacement
-    // is not racing our own shutdown.
+    // Give the helper a moment to start before exiting so Setup's file
+    // replacement is not racing our own shutdown.
     await Future<void>.delayed(const Duration(milliseconds: 500));
     exit(0);
   }
@@ -337,22 +388,28 @@ class UpdateService {
     final tempDir = await getTemporaryDirectory();
     final extractDir = '${tempDir.path}\\yayma-update-extract';
     final scriptPath = '${tempDir.path}\\yayma-update.ps1';
+    // The relaunch sits outside the try: if unpacking/copying fails the
+    // old binaries are still in place, and the app has already exited, so
+    // it must come back up either way instead of dying silently.
     final script =
         '''
 \$ErrorActionPreference = 'Stop'
-for (\$i = 0; \$i -lt 150; \$i++) {
-  if (-not (Get-Process -Name yayma -ErrorAction SilentlyContinue)) { break }
-  Start-Sleep -Milliseconds 200
+try {
+  for (\$i = 0; \$i -lt 150; \$i++) {
+    if (-not (Get-Process -Name yayma -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Milliseconds 200
+  }
+  if (Test-Path -LiteralPath ${psSingleQuote(extractDir)}) {
+    Remove-Item -Recurse -Force -LiteralPath ${psSingleQuote(extractDir)}
+  }
+  New-Item -ItemType Directory -Force -Path ${psSingleQuote(extractDir)} | Out-Null
+  tar -xf ${psSingleQuote(zipPath)} -C ${psSingleQuote(extractDir)}
+  Copy-Item -Recurse -Force -Path '${extractDir.replaceAll("'", "''")}\\*' -Destination ${psSingleQuote(exeDir)}
+} catch {
 }
-if (Test-Path -LiteralPath '$extractDir') {
-  Remove-Item -Recurse -Force -LiteralPath '$extractDir'
-}
-New-Item -ItemType Directory -Force -Path '$extractDir' | Out-Null
-tar -xf '$zipPath' -C '$extractDir'
-Copy-Item -Recurse -Force -Path '$extractDir\\*' -Destination '$exeDir'
-Start-Process -FilePath '${exeFile.path}' -WorkingDirectory '$exeDir'
-Remove-Item -Recurse -Force -LiteralPath '$extractDir'
-Remove-Item -Force -LiteralPath '$zipPath'
+try { Remove-Item -Recurse -Force -LiteralPath ${psSingleQuote(extractDir)} } catch {}
+try { Remove-Item -Force -LiteralPath ${psSingleQuote(zipPath)} } catch {}
+Start-Process -FilePath ${psSingleQuote(exeFile.path)} -WorkingDirectory ${psSingleQuote(exeFile.parent.path)}
 ''';
     await File(scriptPath).writeAsString(script);
     await Process.start('powershell.exe', [
