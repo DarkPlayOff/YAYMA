@@ -14,7 +14,7 @@
       # URL: https://github.com/DarkPlayOff/YAYMA/releases/download/v${version}/yayma-linux-x64-${version}.tar.gz
       # Bump `version` and re-run `nix flake lock --update-input nixpkgs` + `nix store prefetch-file <url>`
       # to get the new sha256.
-      srcHash = "sha256-YlM0LcB+ipSFd3+UZXB+o6FSgRYaBvLAQ8qjauajeQ4=";
+      srcHash = "sha256-hc1dWLyp7h8CdP66q32J+TW700VltNhK+roF4q4AxII=";
     in
     {
       packages = forAllSystems (system:
