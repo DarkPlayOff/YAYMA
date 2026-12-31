@@ -1,0 +1,8 @@
+# rustc 1.100 emits LSE atomics (casal) for aarch64-apple-ios on some paths
+# (Arc strong-count increment); A10 (iPhone 7/SE1, ARMv8.0) has no LSE, so
+# executing one is SIGILL. Force the ldaxr/stlxr lowering for iOS targets.
+[target.aarch64-apple-ios]
+rustflags = ["-C", "target-feature=-lse"]
+
+[target.aarch64-apple-ios-sim]
+rustflags = ["-C", "target-feature=-lse"]

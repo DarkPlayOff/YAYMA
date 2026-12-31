@@ -1,6 +1,8 @@
 /target
 .env
 .cargo
+!src/rust/.cargo/
+!src/rust/.cargo/config.toml
 src/lib/src/rust/frb_generated.web.dart
 
 # Miscellaneous

@@ -415,9 +415,9 @@ jobs:
             ${{ runner.temp }}/frb_native_assets_*
             ~/.cargo/registry
             ~/.cargo/git
-          key: ${{ runner.os }}-ios-target-15.0-${{ hashFiles('src/rust/Cargo.lock', 'src/rust/rust-toolchain.toml') }}
+          key: ${{ runner.os }}-ios-target-15.0-nolse-${{ hashFiles('src/rust/Cargo.lock', 'src/rust/rust-toolchain.toml', 'src/rust/.cargo/config.toml') }}
           restore-keys: |
-            ${{ runner.os }}-ios-target-15.0-
+            ${{ runner.os }}-ios-target-15.0-nolse-
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
