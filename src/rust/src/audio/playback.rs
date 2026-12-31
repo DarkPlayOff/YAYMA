@@ -1,7 +1,10 @@
 use crate::audio::util::{construct_sink, setup_device_config};
 use rodio::{MixerDeviceSink, Player, Source};
 use std::num::NonZero;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// Player slots and fader state of the engine. Device-free on purpose: the
 /// mixer-facing plumbing (`MixerDeviceSink`, resampling) stays in
@@ -217,19 +220,102 @@ struct EngineState {
 }
 
 pub struct PlaybackEngine {
-    state: parking_lot::RwLock<EngineState>,
+    /// `None` while the background device open is still in flight (or after
+    /// it failed, see `failed`); every method degrades to a no-op/false
+    /// until `Some` lands, and `play_track` awaits `wait_ready` first.
+    state: parking_lot::RwLock<Option<EngineState>>,
     tx: tokio::sync::mpsc::Sender<crate::audio::commands::AudioMessage>,
+    ready: tokio::sync::Notify,
+    failed: AtomicBool,
 }
 
 impl PlaybackEngine {
-    pub fn new(
+    /// Same bound as the device-open deadline in `recreate_engine`.
+    const INITIAL_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// Creates an engine whose device stream opens on a background thread:
+    /// startup must not block on device enumeration/open (slow on some
+    /// platforms, notably iOS). A failed open marks the engine failed
+    /// instead of failing session init; `recreate` can retry later, and
+    /// `play_track` surfaces the failure as a playback error.
+    pub fn pending(
         tx: tokio::sync::mpsc::Sender<crate::audio::commands::AudioMessage>,
-    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let state = Self::open_engine_state(None, &tx)?;
-        Ok(Self {
-            state: parking_lot::RwLock::new(state),
+    ) -> Arc<Self> {
+        let engine = Arc::new(Self {
+            state: parking_lot::RwLock::new(None),
             tx,
-        })
+            ready: tokio::sync::Notify::new(),
+            failed: AtomicBool::new(false),
+        });
+        let opener = engine.clone();
+        // Device open is blocking IO; a plain thread keeps it off every
+        // executor and off the startup path.
+        if let Err(e) =
+            std::thread::Builder::new()
+                .name("audio-engine-open".into())
+                .spawn(move || opener.open_initial())
+        {
+            tracing::error!(error = %e, "audio engine thread spawn failed");
+            engine.failed.store(true, Ordering::SeqCst);
+            engine.ready.notify_waiters();
+        }
+        engine
+    }
+
+    fn open_initial(&self) {
+        match Self::open_engine_state(None, &self.tx) {
+            Ok(state) => {
+                let mut guard = self.state.write();
+                // A concurrent recreate may have installed a state already.
+                if guard.is_none() {
+                    *guard = Some(state);
+                }
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "audio engine open failed");
+                self.failed.store(true, Ordering::SeqCst);
+            }
+        }
+        self.ready.notify_waiters();
+    }
+
+    /// Waits until the background device open finished, bounded: a wedged
+    /// open must surface as a playback error instead of buffering forever
+    /// (the monitor watchdog only runs while playing). Returns false when
+    /// the open failed or did not finish in time; callers must not touch
+    /// the engine then. A later retry re-checks the state, so an open that
+    /// lands after the timeout still becomes usable.
+    pub async fn wait_ready(&self) -> bool {
+        self.wait_ready_within(Self::INITIAL_OPEN_TIMEOUT).await
+    }
+
+    async fn wait_ready_within(&self, timeout: std::time::Duration) -> bool {
+        tokio::time::timeout(timeout, self.wait_until_ready())
+            .await
+            .unwrap_or(false)
+    }
+
+    async fn wait_until_ready(&self) -> bool {
+        loop {
+            if self.state.read().is_some() {
+                return true;
+            }
+            if self.failed.load(Ordering::SeqCst) {
+                return false;
+            }
+            let notified = self.ready.notified();
+            tokio::pin!(notified);
+            // Register before re-checking so a notify between the check
+            // and the await cannot be missed.
+            let _ = notified.as_mut().enable();
+            if self.state.read().is_some() {
+                return true;
+            }
+            if self.failed.load(Ordering::SeqCst) {
+                return false;
+            }
+            notified.await;
+        }
     }
 
     /// Opens a device stream without touching the current state, so a
@@ -284,8 +370,13 @@ impl PlaybackEngine {
         // signalled and boundary-watch threads blocked in `sleep_until_end`
         // would leak with the whole old pipeline.
         let mut guard = self.state.write();
-        guard.players.stop();
-        *guard = new_state;
+        if let Some(old) = guard.as_mut() {
+            old.players.stop();
+        }
+        *guard = Some(new_state);
+        self.failed.store(false, Ordering::SeqCst);
+        drop(guard);
+        self.ready.notify_waiters();
         Ok(())
     }
 
@@ -301,7 +392,10 @@ impl PlaybackEngine {
         S: Source<Item = f32> + Send + 'static,
     {
         let state = self.state.read();
-        let resampled = Self::wrap_source(&state, source);
+        let Some(state) = state.as_ref() else {
+            return;
+        };
+        let resampled = Self::wrap_source(state, source);
         state.players.append(resampled);
     }
 
@@ -314,73 +408,112 @@ impl PlaybackEngine {
     where
         S: Source<Item = f32> + Send + 'static,
     {
-        let mut state = self.state.write();
-        let resampled = Self::wrap_source(&state, source);
+        let mut guard = self.state.write();
+        let Some(state) = guard.as_mut() else {
+            return;
+        };
+        let resampled = Self::wrap_source(state, source);
         let player = Player::connect_new(state._stream.mixer());
         player.append(resampled);
         state.players.park(player);
     }
 
     pub fn has_preheat(&self) -> bool {
-        self.state.read().players.has_preheat()
+        self.state
+            .read()
+            .as_ref()
+            .is_some_and(|state| state.players.has_preheat())
     }
 
     pub fn drop_preheat(&self) {
-        self.state.write().players.drop_preheat();
+        if let Some(state) = self.state.write().as_mut() {
+            state.players.drop_preheat();
+        }
     }
 
     pub fn activate_preheat(&self) -> bool {
-        self.state.write().players.activate_preheat()
+        self.state
+            .write()
+            .as_mut()
+            .is_some_and(|state| state.players.activate_preheat())
     }
 
     pub fn begin_crossfade(&self) -> bool {
-        self.state.write().players.begin_crossfade()
+        self.state
+            .write()
+            .as_mut()
+            .is_some_and(|state| state.players.begin_crossfade())
     }
 
     pub fn finish_crossfade(&self) {
-        self.state.write().players.finish_crossfade();
+        if let Some(state) = self.state.write().as_mut() {
+            state.players.finish_crossfade();
+        }
     }
 
     pub fn set_fade(&self, sink_fade: f32, outgoing_fade: f32) {
-        self.state
-            .write()
-            .players
-            .set_fade(sink_fade, outgoing_fade);
+        if let Some(state) = self.state.write().as_mut() {
+            state
+                .players
+                .set_fade(sink_fade, outgoing_fade);
+        }
     }
 
     pub fn current_player(&self) -> Option<Arc<Player>> {
-        Some(self.state.read().players.current_player())
+        self.state
+            .read()
+            .as_ref()
+            .map(|state| state.players.current_player())
     }
 
     pub fn set_volume(&self, volume: f32) {
-        self.state.write().players.set_volume(volume);
+        if let Some(state) = self.state.write().as_mut() {
+            state.players.set_volume(volume);
+        }
     }
 
     pub fn pause(&self) {
-        self.state.read().players.pause();
+        if let Some(state) = self.state.read().as_ref() {
+            state.players.pause();
+        }
     }
 
     pub fn play(&self) {
-        self.state.read().players.play();
+        if let Some(state) = self.state.read().as_ref() {
+            state.players.play();
+        }
     }
 
     pub fn stop(&self) {
-        self.state.write().players.stop();
+        if let Some(state) = self.state.write().as_mut() {
+            state.players.stop();
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.state.read().players.is_empty()
+        self.state
+            .read()
+            .as_ref()
+            .is_none_or(|state| state.players.is_empty())
     }
 
     pub fn pos(&self) -> std::time::Duration {
-        self.state.read().players.pos()
+        self.state
+            .read()
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, |state| state.players.pos())
     }
 
     pub fn try_seek(
         &self,
         pos: std::time::Duration,
     ) -> std::result::Result<(), rodio::source::SeekError> {
-        self.state.read().players.try_seek(pos)
+        match self.state.read().as_ref() {
+            Some(state) => state.players.try_seek(pos),
+            None => Err(rodio::source::SeekError::NotSupported {
+                underlying_source: "PlaybackEngine (starting)",
+            }),
+        }
     }
 }
 
@@ -722,5 +855,27 @@ mod tests {
         // The current player is untouched by the parked slot going away.
         assert_eq!(current.len(), 1);
         assert!(current.is_paused());
+    }
+
+    /// A device open that never lands must time out instead of wedging
+    /// `play_track` in buffering forever; a failed open returns at once.
+    #[tokio::test]
+    async fn wait_ready_times_out_when_open_never_lands() {
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let engine = PlaybackEngine {
+            state: parking_lot::RwLock::new(None),
+            tx,
+            ready: tokio::sync::Notify::new(),
+            failed: AtomicBool::new(false),
+        };
+
+        let started = Instant::now();
+        assert!(!engine.wait_ready_within(Duration::from_millis(100)).await);
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        engine.failed.store(true, Ordering::SeqCst);
+        let started = Instant::now();
+        assert!(!engine.wait_ready_within(Duration::from_secs(30)).await);
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

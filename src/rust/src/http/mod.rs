@@ -102,6 +102,9 @@ pub struct ApiService {
     /// Plain client for URLs that are not Yandex-owned (FckCensor list,
     /// third-party replacement audio): system trust roots, no auth headers.
     pub third_party_client: reqwest::Client,
+    /// Header-less client for signed audio-stream URLs, shared with the
+    /// stream manager so startup builds one bare client, not two.
+    pub bare_http_client: reqwest::Client,
     user_id: u64,
     pub quality: RwLock<AudioQuality>,
     /// "Меньше ИИ": ask the rotor for fewer AI-generated tracks. The official
@@ -175,6 +178,18 @@ impl ApiService {
             .redirect(public_redirect_policy())
             .build()?;
 
+        let bare_http_client = crate::util::tls::builder()
+            .pool_max_idle_per_host(4)
+            .pool_idle_timeout(Duration::from_secs(60))
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(10))
+            .redirect(public_redirect_policy())
+            .build()
+            .unwrap_or_else(|e| {
+                tracing::error!(error = %e, "bare_http_client_build_failed_using_default");
+                reqwest::Client::new()
+            });
+
         let client = Arc::new(YandexMusicClient::from_client(http_client.clone()));
 
         let mut file_info_headers = HeaderMap::with_capacity(2);
@@ -214,6 +229,7 @@ impl ApiService {
             file_info_client,
             http_client,
             third_party_client,
+            bare_http_client,
             user_id,
             quality,
             ai_reduction: AtomicBool::new(false),

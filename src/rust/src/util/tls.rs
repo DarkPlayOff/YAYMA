@@ -8,9 +8,10 @@
 //! (API, streaming CDN, cover art via `HttpCache`). Third-party clients
 //! (lyrics providers, GitHub update checks) keep the default verifier, so
 //! a state-controlled CA is not in a position to MITM non-Yandex traffic
-//! under current callers. Note: `HttpCache::get_file` takes arbitrary URLs —
-//! today only Yandex cover hosts flow through it by convention, not by
-//! enforcement — so avoid passing non-Yandex URLs through these clients.
+//! under current callers. `HttpCache::get_file` enforces the split itself:
+//! it routes by `is_yandex_host` (strict suffix match, https only), sending
+//! everything else through the plain client, and both clients block
+//! redirects to non-https or non-public destinations.
 
 use yandex_music::{DEFAULT_CLIENT_ID, YandexMusicClient};
 
@@ -22,8 +23,8 @@ pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWeb
 
 const RUSSIAN_TRUSTED_ROOT_CA: &[u8] =
     include_bytes!("../../../assets/certs/russian-trusted-root-ca.pem");
-/// Mozilla bundle for the Android fallback below (PEM, 118 roots, fetched
-/// 2026-10-27 from https://curl.se/ca/cacert.pem — refresh periodically).
+/// Mozilla bundle for the Android fallback below (PEM, 112 roots, fetched
+/// 2026-12-31 from https://curl.se/ca/cacert.pem — refresh periodically).
 /// `reqwest` cannot merge extra roots into the Android platform verifier,
 /// so there we pin the whole trust store instead of merging.
 #[cfg(target_os = "android")]

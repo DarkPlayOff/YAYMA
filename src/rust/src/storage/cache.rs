@@ -1,5 +1,4 @@
 use crate::db::AppDatabase;
-use crate::util::tls::USER_AGENT;
 use directories::ProjectDirs;
 use foldhash::HashMap;
 use foldhash::HashMapExt;
@@ -121,7 +120,16 @@ pub struct HttpCache {
 }
 
 impl HttpCache {
-    pub fn new(db: Arc<Mutex<AppDatabase>>, base_path: Option<PathBuf>) -> Self {
+    pub fn new(
+        db: Arc<Mutex<AppDatabase>>,
+        base_path: Option<PathBuf>,
+        // Shared with the API/stream clients built in ApiService::new:
+        // building more reqwest+TLS clients at startup is measurable work
+        // on slow devices, and the download timeouts are enforced by
+        // DOWNLOAD_TIMEOUT around perform_download anyway.
+        client: reqwest::Client,
+        third_party_client: reqwest::Client,
+    ) -> Self {
         let cache_dir = if let Some(path) = base_path {
             path.join("http_cache")
         } else if let Some(proj_dirs) = ProjectDirs::from("com", "yamusic", "yamusic") {
@@ -132,29 +140,6 @@ impl HttpCache {
                 .join("cache")
                 .join("http_cache")
         };
-
-        let client = match crate::util::tls::builder()
-            .user_agent(USER_AGENT)
-            .pool_max_idle_per_host(5)
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-        {
-            Ok(client) => client,
-            Err(e) => {
-                // Same reasoning as the stream client: the custom builder
-                // carries the platform verifier, so losing it must be logged.
-                tracing::error!(error = %e, "http_cache_client_build_failed_using_default");
-                reqwest::Client::new()
-            }
-        };
-
-        let third_party_client = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .pool_max_idle_per_host(5)
-            .timeout(std::time::Duration::from_secs(30))
-            .redirect(crate::http::public_redirect_policy())
-            .build()
-            .unwrap_or_default();
 
         Self {
             cache_dir,

@@ -165,7 +165,7 @@ impl Drop for AudioController {
 
 impl AudioController {
     pub fn new(
-        engine: PlaybackEngine,
+        engine: Arc<PlaybackEngine>,
         stream_manager: Arc<StreamManager>,
         tx: tokio::sync::mpsc::Sender<AudioMessage>,
         error_sink: Arc<dyn Fn(String) + Send + Sync>,
@@ -174,7 +174,7 @@ impl AudioController {
     ) -> Self {
         let effect_handles = crate::audio::fx::init::create_templates();
         let controller = Self {
-            engine: Arc::new(engine),
+            engine,
             stream_manager,
             tx,
             error_sink,
@@ -929,6 +929,29 @@ impl AudioController {
                                 signals.set_buffering(is_buffering);
                             }
                         }));
+                    }
+
+                    // The device stream opens in the background (startup
+                    // must not block on it); wait for it here, where the
+                    // session-prep await already happened, and bail out as
+                    // a plain playback error if no device ever appeared.
+                    // wait_ready is bounded, so this cannot hang here. The
+                    // generation check comes first: a superseded task whose
+                    // wait timed out/failed must not stomp the newer
+                    // track's signals with its error state.
+                    let ready = engine.wait_ready().await;
+                    if generation.load(Ordering::SeqCst) != my_generation {
+                        return;
+                    }
+                    if !ready {
+                        tracing::error!("audio_device_unavailable");
+                        signals.set_buffering(false);
+                        signals.set_playing(false);
+                        signals.is_stopped.set(true);
+                        error_sink(
+                            "Failed to play track: audio device unavailable".to_string(),
+                        );
+                        return;
                     }
 
                     engine.play_source(source);

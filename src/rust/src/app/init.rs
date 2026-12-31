@@ -93,7 +93,12 @@ async fn initialize_services(
     };
 
     let db_arc = get_database().await?;
-    let http_cache = Arc::new(HttpCache::new(db_arc.clone(), DATA_DIR.get().cloned()));
+    let http_cache = Arc::new(HttpCache::new(
+        db_arc.clone(),
+        DATA_DIR.get().cloned(),
+        api_arc.bare_http_client.clone(),
+        api_arc.third_party_client.clone(),
+    ));
     let track_cache = Arc::new(TrackCache::new(DATA_DIR.get().cloned()));
     let _ = track_cache.init().await;
 

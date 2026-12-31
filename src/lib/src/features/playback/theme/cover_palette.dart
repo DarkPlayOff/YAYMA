@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -8,6 +9,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/services/app_logger.dart';
@@ -192,11 +194,62 @@ void _drainCoverExtractions() {
   }
 }
 
+// Persisted cover seeds (url -> ARGB seed) in the support dir, so a warm
+// launch paints from disk instead of re-downloading and re-quantizing the
+// restored track's cover. Capped FIFO; rewritten whole (tiny) per new seed.
+const int _persistedSeedLimit = 128;
+final Map<String, int> _persistedSeeds = {};
+Future<void>? _persistedSeedsFuture;
+
+Future<void> _ensurePersistedSeeds() => _persistedSeedsFuture ??= () async {
+  try {
+    final dir = await getApplicationSupportDirectory();
+    final file = File('${dir.path}/palette_cache.json');
+    if (!file.existsSync()) return;
+    final decoded = jsonDecode(await file.readAsString());
+    if (decoded is Map) {
+      for (final entry in decoded.entries) {
+        if (entry.key is String && entry.value is num) {
+          _persistedSeeds[entry.key as String] = (entry.value as num).toInt();
+        }
+      }
+    }
+  } on Object catch (e) {
+    appLog(AppLogLevel.debug, 'palette cache load failed: $e');
+  }
+}();
+
+void _storePersistedSeed(String url, int seed) {
+  _persistedSeeds[url] = seed;
+  while (_persistedSeeds.length > _persistedSeedLimit) {
+    _persistedSeeds.remove(_persistedSeeds.keys.first);
+  }
+  unawaited(() async {
+    try {
+      final dir = await getApplicationSupportDirectory();
+      await File(
+        '${dir.path}/palette_cache.json',
+      ).writeAsString(jsonEncode(_persistedSeeds));
+    } on Object catch (e) {
+      appLog(AppLogLevel.debug, 'palette cache save failed: $e');
+    }
+  }());
+}
+
+Future<ColorScheme?> _prepareCoverSchemeUncached(String url) async {
+  await _ensurePersistedSeeds();
+  final persisted = _persistedSeeds[url];
+  if (persisted != null) {
+    return M3EColorScheme.dark(seedColor: Color(persisted));
+  }
+  return await _queueCoverExtraction(url);
+}
+
 Future<ColorScheme?> _prepareCoverScheme(String url) {
   final cached = _preparedCoverSchemes[url];
   if (cached != null) return cached;
 
-  final future = _queueCoverExtraction(url);
+  final future = _prepareCoverSchemeUncached(url);
   _preparedCoverSchemes[url] = future;
   // Don't poison the cache with misses or errors: null results and failures
   // are evicted so the next request retries instead of reusing the failure.
@@ -280,6 +333,7 @@ Future<ColorScheme?> _extractCoverScheme(String url) async {
     final file = File(path);
     final seed = await _coverSeed(path);
     if (seed == null) return null;
+    _storePersistedSeed(url, seed);
 
     // Default variant (tonalSpot), like the pre-refactor
     // `ColorScheme.fromImageProvider` call: it keeps the cover's hue, while
@@ -353,6 +407,11 @@ final List<EffectCleanup> _coverThemeEffects = [
 ];
 
 void activateCoverTheme() => _coverThemeEffects;
+
+/// Prepares (and memoizes) the cover scheme for [url]. The startup gate in
+/// RootScreen awaits this for the restored track so the first frame already
+/// carries the cover colours instead of flashing the default theme.
+Future<ColorScheme?> prepareCoverScheme(String url) => _prepareCoverScheme(url);
 
 /// Drops the memoized palettes between sessions.
 void clearCoverPalettes() {

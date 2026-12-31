@@ -40,15 +40,17 @@ class AppInit {
 
       unawaited(UpdateService.cleanupDownloadedApk());
 
-      if (AppPlatform.supportsAudioService) {
-        await _initAudioService();
-      }
-
       final appDir = await getApplicationSupportDirectory();
-      await initAppInfrastructure(
-        basePath: appDir.path,
-        roomServerDefault: const String.fromEnvironment('YAYMA_ROOM_SERVER'),
-      );
+      // Audio service init talks only to the platform channel (its one
+      // Rust call no-ops until a context exists), so run it alongside the
+      // Rust infrastructure init instead of serializing the two.
+      await Future.wait([
+        if (AppPlatform.supportsAudioService) _initAudioService(),
+        initAppInfrastructure(
+          basePath: appDir.path,
+          roomServerDefault: const String.fromEnvironment('YAYMA_ROOM_SERVER'),
+        ),
+      ]);
 
       try {
         final settings = await getInitialSettings();

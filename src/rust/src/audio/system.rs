@@ -124,18 +124,15 @@ impl AudioSystem {
     )> {
         let (tx, mut rx) = mpsc::channel(100);
 
-        let engine = PlaybackEngine::new(tx.clone())?;
+        // Device open runs on a background thread inside the engine;
+        // startup must not block on it (see PlaybackEngine::pending).
+        let engine = PlaybackEngine::pending(tx.clone());
         let url_cache = UrlCache::new();
-        let stream_manager = Arc::new(
-            tokio::task::spawn_blocking({
-                let api = api.clone();
-                let url_cache = url_cache.clone();
-                let track_cache = track_cache.clone();
-                move || StreamManager::new(api, url_cache, track_cache)
-            })
-            .await
-            .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(e.to_string()))?,
-        );
+        let stream_manager = Arc::new(StreamManager::new(
+            api.clone(),
+            url_cache.clone(),
+            track_cache.clone(),
+        ));
 
         let signals = AudioSignals::new();
         let track_progress_inner = Arc::new(TrackProgress::default());
