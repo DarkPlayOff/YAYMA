@@ -338,10 +338,10 @@ class UpdateService {
   /// Launches the downloaded Inno Setup installer silently via a
   /// PowerShell helper that waits for Setup to finish (Setup may raise a
   /// UAC prompt and closes this app via /FORCECLOSEAPPLICATIONS, so we
-  /// cannot wait for it ourselves). On success Setup relaunches the app
-  /// (the Run entry in packaging/windows/yayma.iss has no `skipifsilent`);
-  /// on failure the helper relaunches the still-installed old version so
-  /// the user is not left with a silently closed app.
+  /// cannot wait for it ourselves). The helper relaunches the app after
+  /// Setup finishes whether it succeeded or not: Setup's postinstall Run
+  /// entry does not launch the app in silent mode, and a duplicate launch
+  /// is harmless (the single-instance mutex just foregrounds the window).
   static Future<void> installWindowsUpdate(String path) async {
     if (!AppPlatform.isWindows) return;
     final exeFile = File(Platform.resolvedExecutable);
@@ -350,18 +350,14 @@ class UpdateService {
     final script =
         '''
 \$ErrorActionPreference = 'Stop'
-\$setupExit = 1
 try {
-  \$setup = Start-Process -FilePath ${psSingleQuote(path)} -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/FORCECLOSEAPPLICATIONS', '/NORESTART' -Wait -PassThru
-  \$setupExit = \$setup.ExitCode
+  Start-Process -FilePath ${psSingleQuote(path)} -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/FORCECLOSEAPPLICATIONS', '/NORESTART' -Wait
 } catch {
-  \$setupExit = 1
 }
-if (\$setupExit -ne 0) {
-  Start-Process -FilePath ${psSingleQuote(exeFile.path)} -WorkingDirectory ${psSingleQuote(exeFile.parent.path)}
-}
+Start-Process -FilePath ${psSingleQuote(exeFile.path)} -WorkingDirectory ${psSingleQuote(exeFile.parent.path)}
 ''';
     await File(scriptPath).writeAsString(script);
+    // Normal, not detached mode: detached PowerShell dies on spawn.
     await Process.start('powershell.exe', [
       '-NoProfile',
       '-ExecutionPolicy',
@@ -370,7 +366,7 @@ if (\$setupExit -ne 0) {
       'Hidden',
       '-File',
       scriptPath,
-    ], mode: ProcessStartMode.detached);
+    ]);
     // Give the helper a moment to start before exiting so Setup's file
     // replacement is not racing our own shutdown.
     await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -388,9 +384,13 @@ if (\$setupExit -ne 0) {
     final tempDir = await getTemporaryDirectory();
     final extractDir = '${tempDir.path}\\yayma-update-extract';
     final scriptPath = '${tempDir.path}\\yayma-update.ps1';
-    // The relaunch sits outside the try: if unpacking/copying fails the
-    // old binaries are still in place, and the app has already exited, so
-    // it must come back up either way instead of dying silently.
+    // Absolute System32 tar: bare `tar` can resolve to GNU tar (Git in
+    // PATH), which fails on zip; a nonzero exit throws so a partial
+    // extract is never copied over the install. The relaunch sits outside
+    // the try: if unpacking/copying fails the old binaries are still in
+    // place, and the app has already exited, so it must come back up
+    // either way instead of dying silently. The helper is spawned in
+    // normal (not detached) mode: detached PowerShell dies on spawn.
     final script =
         '''
 \$ErrorActionPreference = 'Stop'
@@ -403,7 +403,8 @@ try {
     Remove-Item -Recurse -Force -LiteralPath ${psSingleQuote(extractDir)}
   }
   New-Item -ItemType Directory -Force -Path ${psSingleQuote(extractDir)} | Out-Null
-  tar -xf ${psSingleQuote(zipPath)} -C ${psSingleQuote(extractDir)}
+  & "\$env:SystemRoot\\System32\\tar.exe" -xf ${psSingleQuote(zipPath)} -C ${psSingleQuote(extractDir)}
+  if (\$LASTEXITCODE -ne 0) { throw 'tar failed' }
   Copy-Item -Recurse -Force -Path '${extractDir.replaceAll("'", "''")}\\*' -Destination ${psSingleQuote(exeDir)}
 } catch {
 }
@@ -420,7 +421,7 @@ Start-Process -FilePath ${psSingleQuote(exeFile.path)} -WorkingDirectory ${psSin
       'Hidden',
       '-File',
       scriptPath,
-    ], mode: ProcessStartMode.detached);
+    ]);
     await Future<void>.delayed(const Duration(milliseconds: 500));
     exit(0);
   }
