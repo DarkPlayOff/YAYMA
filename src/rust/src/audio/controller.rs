@@ -954,6 +954,13 @@ impl AudioController {
                         return;
                     }
 
+                    // Pause before appending: a fresh/restored Player starts
+                    // unpaused, so the device callback would emit samples
+                    // between the append and the pause below (across the seek
+                    // await) — an audible blip on a start-paused track.
+                    if start_paused || pause_requested.load(Ordering::SeqCst) {
+                        engine.pause();
+                    }
                     engine.play_source(source);
 
                     if start_pos.as_millis() > 0 {
