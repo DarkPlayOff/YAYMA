@@ -10,11 +10,11 @@
       systems = [ "x86_64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
 
-      version = "2.8.1";
+      version = "2.8.2";
       # URL: https://github.com/DarkPlayOff/YAYMA/releases/download/v${version}/yayma-linux-x64-${version}.tar.gz
       # Bump `version` and re-run `nix flake lock --update-input nixpkgs` + `nix store prefetch-file <url>`
       # to get the new sha256.
-      srcHash = "sha256-q/LkDhJLajuT/310IdnKw3ymem+aiVG6zK+TX1VvPwM=";
+      srcHash = "sha256-YlM0LcB+ipSFd3+UZXB+o6FSgRYaBvLAQ8qjauajeQ4=";
     in
     {
       packages = forAllSystems (system:
