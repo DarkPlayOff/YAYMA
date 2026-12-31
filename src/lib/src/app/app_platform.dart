@@ -29,4 +29,7 @@ abstract final class AppPlatform {
 
   /// Downloading and installing an update in-app (Android APK sideload).
   static bool get supportsSelfUpdate => isAndroid;
+
+  /// In-app update flow: Android APK sideload, Windows Inno Setup install.
+  static bool get supportsInAppUpdate => supportsSelfUpdate || isWindows;
 }

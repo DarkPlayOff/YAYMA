@@ -45,7 +45,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
   AppUpdateInfo? _info;
   final _scrollController = SmoothScrollController(debugLabel: 'changelog');
 
-  // Android in-app update state.
+  // In-app update state (Android APK, Windows Inno Setup).
   bool _isDownloading = false;
   double? _downloadProgress;
   int _lastProgressStep = -1;
@@ -115,9 +115,20 @@ class _UpdateDialogState extends State<UpdateDialog> {
     });
 
     try {
-      final asset = await UpdateService.resolveApkAsset(info);
-      final file = await UpdateService.downloadApk(
+      final isWindows = AppPlatform.isWindows;
+      final portable = isWindows && UpdateService.isPortableInstall;
+      final asset = portable
+          ? await UpdateService.resolveWindowsPortableAsset(info)
+          : isWindows
+          ? await UpdateService.resolveWindowsInstallerAsset(info)
+          : await UpdateService.resolveApkAsset(info);
+      final file = await UpdateService.downloadUpdateFile(
         asset,
+        portable
+            ? 'yayma-update.zip'
+            : isWindows
+            ? 'yayma-update-setup.exe'
+            : 'yayma-update.apk',
         onProgress: (progress) {
           final step = progress == null ? -1 : (progress * 100).round();
           if (step == _lastProgressStep) return;
@@ -131,6 +142,11 @@ class _UpdateDialogState extends State<UpdateDialog> {
         _downloadProgress = 1;
         _downloadedPath = file.path;
       });
+      // Go straight to installation once the download lands: on Windows
+      // the installer closes and relaunches the app, on Android the
+      // system installer opens. The Install button stays as a retry if
+      // this attempt fails before handing off.
+      unawaited(_installUpdate());
     } on Object catch (e) {
       appLog(AppLogLevel.error, 'update download failed: $e');
       if (!mounted) return;
@@ -150,6 +166,16 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
     setState(() => _isInstalling = true);
     try {
+      if (AppPlatform.isWindows) {
+        // Exits the process once the installer/updater is running; never
+        // returns here on success. A throw before exit lands in the catch.
+        if (UpdateService.isPortableInstall) {
+          await UpdateService.installPortableUpdate(path);
+        } else {
+          await UpdateService.installWindowsUpdate(path);
+        }
+        return;
+      }
       final allowed = await UpdateService.canInstallPackages();
       if (!allowed) {
         await UpdateService.requestInstallPermission();
@@ -271,7 +297,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
     );
   }
 
-  Widget _buildAndroidStatus(ColorScheme cs) {
+  Widget _buildUpdateStatus(ColorScheme cs) {
     if (_isDownloading) {
       final progress = _downloadProgress;
       return Column(
@@ -398,14 +424,14 @@ class _UpdateDialogState extends State<UpdateDialog> {
                   ),
                 ),
               ),
-              if (AppPlatform.supportsSelfUpdate) ...[
+              if (AppPlatform.supportsInAppUpdate) ...[
                 const SizedBox(height: 12),
-                _buildAndroidStatus(cs),
+                _buildUpdateStatus(cs),
               ],
             ],
           ),
         );
-        if (AppPlatform.supportsSelfUpdate) {
+        if (AppPlatform.supportsInAppUpdate) {
           leadingAction = _browserIconButton(cs, info.url);
           if (_downloadedPath != null) {
             actions = [
@@ -418,9 +444,11 @@ class _UpdateDialogState extends State<UpdateDialog> {
                   foregroundColor: Colors.black,
                 ),
                 icon: const Icon(Icons.install_mobile_rounded),
-                label: const Text(
-                  'Установить',
-                  style: TextStyle(fontWeight: FontWeight.bold),
+                label: Text(
+                  AppPlatform.isWindows
+                      ? 'Установить и перезапустить'
+                      : 'Установить',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
               if (!widget.bottomSheet) _closeButton(cs),

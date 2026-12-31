@@ -14,13 +14,17 @@ typedef AppUpdateInfo = AppUpdateInfoDto;
 /// size is unknown.
 typedef DownloadProgressCallback = void Function(double? progress);
 
-/// Result of resolving the APK asset that matches the current device.
-class ApkAsset {
+/// A release asset (Android APK or Windows installer) with its download URL.
+class UpdateAsset {
   final String name;
   final Uri url;
   final int size;
 
-  const ApkAsset({required this.name, required this.url, required this.size});
+  const UpdateAsset({
+    required this.name,
+    required this.url,
+    required this.size,
+  });
 }
 
 /// A failure with a message that is safe to show to the user directly.
@@ -87,23 +91,28 @@ class UpdateService {
     await _updaterChannel.invokeMethod<void>('installApk', {'path': path});
   }
 
-  /// Removes any APK left over from a previous update download. Called at
+  /// Removes any update file left over from a previous download. Called at
   /// startup so a finished/partial download never lingers in the cache.
   static Future<void> cleanupDownloadedApk() async {
     try {
       final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/yayma-update.apk');
-      if (file.existsSync()) {
-        await file.delete();
+      for (final name in const [
+        'yayma-update.apk',
+        'yayma-update-setup.exe',
+        'yayma-update.zip',
+        'yayma-update.ps1',
+      ]) {
+        final file = File('${dir.path}/$name');
+        if (file.existsSync()) {
+          await file.delete();
+        }
       }
     } on Object {
       // Best-effort only.
     }
   }
 
-  /// Resolves the release APK that matches this device's ABI. Throws an
-  /// [UpdateException] with a user-facing message when it can't be resolved.
-  static Future<ApkAsset> resolveApkAsset(AppUpdateInfo info) async {
+  static (String repo, String tag) _releaseRepoTag(AppUpdateInfo info) {
     final segments = Uri.parse(info.url).pathSegments;
     if (segments.length < 2) {
       throw const UpdateException('Не удалось определить релиз обновления.');
@@ -113,8 +122,19 @@ class UpdateService {
     final tag = (tagIndex >= 0 && tagIndex + 1 < segments.length)
         ? segments[tagIndex + 1]
         : info.latestVersion;
+    return (repo, tag);
+  }
 
-    final assets = await _fetchReleaseApks(repo, tag);
+  /// Resolves the release APK that matches this device's ABI. Throws an
+  /// [UpdateException] with a user-facing message when it can't be resolved.
+  static Future<UpdateAsset> resolveApkAsset(AppUpdateInfo info) async {
+    final (repo, tag) = _releaseRepoTag(info);
+
+    final assets = await _fetchReleaseAssets(
+      repo,
+      tag,
+      (name) => name.endsWith('.apk'),
+    );
     if (assets.isEmpty) {
       throw const UpdateException('В релизе не найдено файлов APK.');
     }
@@ -131,9 +151,54 @@ class UpdateService {
     );
   }
 
-  static Future<List<ApkAsset>> _fetchReleaseApks(
+  /// Whether this Windows build came from the portable zip (no Inno
+  /// uninstaller next to the exe) rather than the setup installer.
+  static bool get isPortableInstall {
+    if (!AppPlatform.isWindows) return false;
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    return !File('$exeDir\\unins000.exe').existsSync();
+  }
+
+  /// Resolves the Windows portable zip asset of the release
+  /// (`yayma-windows-x64-<version>.zip`).
+  static Future<UpdateAsset> resolveWindowsPortableAsset(
+    AppUpdateInfo info,
+  ) async {
+    final (repo, tag) = _releaseRepoTag(info);
+    final assets = await _fetchReleaseAssets(
+      repo,
+      tag,
+      (name) => name.contains('windows-x64') && name.endsWith('.zip'),
+    );
+    if (assets.isEmpty) {
+      throw const UpdateException(
+        'В релизе не найден портативный архив для Windows.',
+      );
+    }
+    return assets.first;
+  }
+
+  /// Resolves the Windows Inno Setup installer asset of the release
+  /// (`yayma-windows-setup-<version>.exe`, see packaging/windows/yayma.iss).
+  static Future<UpdateAsset> resolveWindowsInstallerAsset(
+    AppUpdateInfo info,
+  ) async {
+    final (repo, tag) = _releaseRepoTag(info);
+    final assets = await _fetchReleaseAssets(
+      repo,
+      tag,
+      (name) => name.contains('windows-setup') && name.endsWith('.exe'),
+    );
+    if (assets.isEmpty) {
+      throw const UpdateException('В релизе не найден установщик для Windows.');
+    }
+    return assets.first;
+  }
+
+  static Future<List<UpdateAsset>> _fetchReleaseAssets(
     String repo,
     String tag,
+    bool Function(String lowerName) accept,
   ) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 15);
@@ -157,18 +222,16 @@ class UpdateService {
       final rawAssets = decoded['assets'];
       if (rawAssets is! List) return const [];
 
-      final result = <ApkAsset>[];
+      final result = <UpdateAsset>[];
       for (final raw in rawAssets) {
         if (raw is! Map<String, dynamic>) continue;
         final name = raw['name'];
         final url = raw['browser_download_url'];
-        if (name is! String ||
-            url is! String ||
-            !name.toLowerCase().endsWith('.apk')) {
+        if (name is! String || url is! String || !accept(name.toLowerCase())) {
           continue;
         }
         result.add(
-          ApkAsset(
+          UpdateAsset(
             name: name,
             url: Uri.parse(url),
             size: raw['size'] is int ? raw['size'] as int : 0,
@@ -187,10 +250,11 @@ class UpdateService {
     }
   }
 
-  /// Downloads [asset] into the temporary directory, reporting progress via
-  /// [onProgress]. Throws on failure.
-  static Future<File> downloadApk(
-    ApkAsset asset, {
+  /// Downloads [asset] into the temporary directory as [fileName],
+  /// reporting progress via [onProgress]. Throws on failure.
+  static Future<File> downloadUpdateFile(
+    UpdateAsset asset,
+    String fileName, {
     DownloadProgressCallback? onProgress,
   }) async {
     final client = HttpClient()
@@ -204,7 +268,7 @@ class UpdateService {
       }
 
       final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/yayma-update.apk');
+      final file = File('${dir.path}/$fileName');
       if (file.existsSync()) {
         await file.delete();
       }
@@ -242,5 +306,65 @@ class UpdateService {
     } finally {
       client.close();
     }
+  }
+
+  /// Launches the downloaded Inno Setup installer silently, then quits so
+  /// Setup can replace the app's files; Setup relaunches the app when done
+  /// (the Run entry in packaging/windows/yayma.iss has no `skipifsilent`).
+  /// May raise a UAC prompt when the install directory needs elevation.
+  static Future<void> installWindowsUpdate(String path) async {
+    if (!AppPlatform.isWindows) return;
+    await Process.start(path, const [
+      '/VERYSILENT',
+      '/SUPPRESSMSGBOXES',
+      '/FORCECLOSEAPPLICATIONS',
+      '/NORESTART',
+    ], mode: ProcessStartMode.detached);
+    // Give Setup a moment to start before exiting so its file replacement
+    // is not racing our own shutdown.
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    exit(0);
+  }
+
+  /// Portable-zip update: hands off to a PowerShell helper that waits for
+  /// this process to exit, unpacks the zip over the install directory and
+  /// relaunches the app. App data lives in the support dir, not next to
+  /// the exe, so replacing the binaries loses nothing.
+  static Future<void> installPortableUpdate(String zipPath) async {
+    if (!AppPlatform.isWindows) return;
+    final exeFile = File(Platform.resolvedExecutable);
+    final exeDir = exeFile.parent.path;
+    final tempDir = await getTemporaryDirectory();
+    final extractDir = '${tempDir.path}\\yayma-update-extract';
+    final scriptPath = '${tempDir.path}\\yayma-update.ps1';
+    final script =
+        '''
+\$ErrorActionPreference = 'Stop'
+for (\$i = 0; \$i -lt 150; \$i++) {
+  if (-not (Get-Process -Name yayma -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 200
+}
+if (Test-Path -LiteralPath '$extractDir') {
+  Remove-Item -Recurse -Force -LiteralPath '$extractDir'
+}
+New-Item -ItemType Directory -Force -Path '$extractDir' | Out-Null
+tar -xf '$zipPath' -C '$extractDir'
+Copy-Item -Recurse -Force -Path '$extractDir\\*' -Destination '$exeDir'
+Start-Process -FilePath '${exeFile.path}' -WorkingDirectory '$exeDir'
+Remove-Item -Recurse -Force -LiteralPath '$extractDir'
+Remove-Item -Force -LiteralPath '$zipPath'
+''';
+    await File(scriptPath).writeAsString(script);
+    await Process.start('powershell.exe', [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-WindowStyle',
+      'Hidden',
+      '-File',
+      scriptPath,
+    ], mode: ProcessStartMode.detached);
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    exit(0);
   }
 }
