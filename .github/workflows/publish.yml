@@ -55,8 +55,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   update-aur-pkgbuild:
-    # TEMP(iOS only): re-enable by removing this line
-    if: false
     needs: create-release
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -97,8 +95,6 @@ jobs:
         run: gh release upload "${{ github.ref_name }}" PKGBUILD --clobber --repo "${{ github.repository }}"
 
   update-nix-flake:
-    # TEMP(iOS only): re-enable by removing this line
-    if: false
     name: Sync version files on master
     needs: create-release
     runs-on: ubuntu-latest

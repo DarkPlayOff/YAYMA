@@ -94,18 +94,6 @@ const CREATE_INDEXES: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS idx_cache_expires_at ON cache_metadata(expires_at)",
 ];
 
-/// Indexes from earlier schema versions that no query can use, dropped so
-/// existing databases stop paying for them on every write:
-/// - `idx_track_artists_id` is the prefix of the `(track_id, position)`
-///   primary key;
-/// - nothing filters on artist name or title in SQL (both searches run in
-///   memory over a snapshot).
-const DROP_INDEXES: &[&str] = &[
-    "DROP INDEX IF EXISTS idx_track_artists_id",
-    "DROP INDEX IF EXISTS idx_track_artists_name",
-    "DROP INDEX IF EXISTS idx_metadata_search_title",
-];
-
 /// A cached HTTP response. `expired` means the TTL ran out and the file must
 /// be re-fetched.
 pub struct CachedFile {
@@ -149,9 +137,6 @@ impl AppDatabase {
                 conn.execute(m, [])?;
             }
             for idx in CREATE_INDEXES {
-                conn.execute(idx, [])?;
-            }
-            for idx in DROP_INDEXES {
                 conn.execute(idx, [])?;
             }
             #[cfg(unix)]

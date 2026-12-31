@@ -186,7 +186,7 @@ pub(super) async fn sync_to_room(
                     .tx
                     .send(AudioMessage::Seek(
                         Duration::from_millis(position),
-                        Some(snapshot.track_id.clone()),
+                        snapshot.track_id.clone(),
                     ))
                     .await;
             }
@@ -200,7 +200,7 @@ pub(super) async fn sync_to_room(
                 .tx
                 .send(AudioMessage::Seek(
                     Duration::from_millis(position_ms),
-                    Some(snapshot.track_id.clone()),
+                    snapshot.track_id.clone(),
                 ))
                 .await;
             follower.last_correction = Some(Instant::now());

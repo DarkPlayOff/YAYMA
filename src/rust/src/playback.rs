@@ -58,7 +58,9 @@ pub async fn skip_to_previous_track(ctx: &AppContext) -> Result<(), AppError> {
 /// Seeks the current track to `position_ms`; ignored if the track changed in
 /// flight.
 pub async fn seek(ctx: &AppContext, position_ms: u32) -> Result<(), AppError> {
-    let track_id = ctx.audio.signals.current_track_id.get();
+    let Some(track_id) = ctx.audio.signals.current_track_id.get() else {
+        return Ok(());
+    };
     send(
         ctx,
         AudioMessage::Seek(Duration::from_millis(position_ms as u64), track_id),

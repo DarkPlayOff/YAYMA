@@ -731,13 +731,12 @@ impl AudioSystem {
             AudioMessage::Seek(dur, track_id) => {
                 // The id was captured at send time; a seek that raced an
                 // auto-advance or Next must not land on the new track.
-                if let Some(id) = track_id
-                    && self
-                        .signals
-                        .current_track_id
-                        .with(|cur| cur.as_deref() != Some(id.as_str()))
+                if self
+                    .signals
+                    .current_track_id
+                    .with(|cur| cur.as_deref() != Some(track_id.as_str()))
                 {
-                    tracing::debug!(track_id = %id, "seek_dropped_stale_track");
+                    tracing::debug!(track_id = %track_id, "seek_dropped_stale_track");
                     return;
                 }
                 tracing::debug!(position_ms = dur.as_millis() as u64, "seek");

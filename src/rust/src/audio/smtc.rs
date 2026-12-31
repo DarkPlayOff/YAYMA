@@ -81,7 +81,9 @@ impl SmtcManager {
                     let _ = cmd_tx_clone.send(AudioMessage::Stop);
                 }
                 MediaControlEvent::SetPosition(pos) => {
-                    let _ = cmd_tx_clone.send(AudioMessage::Seek(pos.0, current_track_id.get()));
+                    if let Some(track_id) = current_track_id.get() {
+                        let _ = cmd_tx_clone.send(AudioMessage::Seek(pos.0, track_id));
+                    }
                 }
                 _ => {}
             })

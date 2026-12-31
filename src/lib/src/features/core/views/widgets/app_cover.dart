@@ -46,7 +46,7 @@ class CoverPlaceholder extends StatelessWidget {
 /// Single cover widget: image resolution (local file vs remote) + placeholder +
 /// hover-scale animation in one place.
 ///
-/// - [coverUrl] — primary remote URL ([url] alias kept for compatibility).
+/// - [coverUrl] — primary remote URL.
 /// - [localUri] — local `file://` URI (already downloaded/cached file)
 ///   or a remote URI; `file://` is rendered via `Image.file` (FileImage),
 ///   everything else goes through [RustCachedImage] (Rust cache -> File -> Image.file).
@@ -56,7 +56,6 @@ class CoverPlaceholder extends StatelessWidget {
 /// - [circle]/[shape]/[heroTag]/[canExpand]/[onTap]/[fit] — as before.
 class AppCover extends StatelessWidget {
   final String? coverUrl;
-  final String? url;
   final Uri? localUri;
   final double size;
   final bool circle;
@@ -79,7 +78,6 @@ class AppCover extends StatelessWidget {
 
   const AppCover({
     this.coverUrl,
-    this.url,
     super.key,
     this.localUri,
     this.size = 64,
@@ -109,7 +107,7 @@ class AppCover extends StatelessWidget {
     );
 
     // Single image resolution point: local file vs remote.
-    var effectiveUrl = coverUrl ?? url;
+    var effectiveUrl = coverUrl;
     File? localFile;
     if (localUri != null) {
       if (localUri!.scheme == 'file') {

@@ -8,8 +8,6 @@ jobs:
     uses: ./.github/workflows/bridge.yml
 
   build-linux-debug:
-    # TEMP(iOS only): re-enable by removing this line
-    if: false
     # Keep in sync with build-linux: webview_all_linux >= 1.5 needs glib 2.74+.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -80,8 +78,6 @@ jobs:
           path: linux_debug.tar.gz
 
   build-windows-debug:
-    # TEMP(iOS only): re-enable by removing this line
-    if: false
     runs-on: windows-latest
     timeout-minutes: 90
     env:

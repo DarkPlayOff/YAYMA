@@ -9,8 +9,6 @@ jobs:
     uses: ./.github/workflows/bridge.yml
 
   build-linux:
-    # TEMP(iOS only): re-enable by removing this line
-    if: false
     # webview_all_linux >= 1.5 needs glib >= 2.74 (G_CONNECT_DEFAULT & co);
     # 22.04 ships glib 2.72, 24.04 ships 2.80.
     runs-on: ubuntu-24.04
@@ -88,8 +86,6 @@ jobs:
           path: yayma-linux-*.tar.gz
 
   build-windows:
-    # TEMP(iOS only): re-enable by removing this line
-    if: false
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -192,8 +188,6 @@ jobs:
           path: dist\yayma-windows-setup-*.exe
 
   build-android:
-    # TEMP(iOS only): re-enable by removing this line
-    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -322,8 +316,6 @@ jobs:
           path: android_artifacts/yayma-android-*.apk
 
   build-macos:
-    # TEMP(iOS only): re-enable by removing this line
-    if: false
     runs-on: macos-latest
     timeout-minutes: 90
     steps:

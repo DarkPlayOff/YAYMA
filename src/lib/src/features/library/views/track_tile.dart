@@ -93,8 +93,7 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
     if (isNarrow && leading is AppCover && leading.size == 64) {
       return AppCover(
         key: leading.key,
-        coverUrl: leading.coverUrl ?? leading.url,
-        url: leading.url,
+        coverUrl: leading.coverUrl,
         localUri: leading.localUri,
         size: 48,
         circle: leading.circle,
@@ -123,7 +122,7 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
       version: widget.version,
       artists: widget.artists,
       albumId: widget.albumId,
-      coverUrl: cover?.coverUrl ?? cover?.url ?? widget.sheetCoverUrl,
+      coverUrl: cover?.coverUrl ?? widget.sheetCoverUrl,
       localCoverUri: cover?.localUri,
     );
   }

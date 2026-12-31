@@ -496,11 +496,6 @@ impl TrackCache {
                 let _ = fs::remove_file(part).await;
             }
         }
-        // Legacy `.aac` files never matched get_track_file — clean them too.
-        let legacy = self.track_file(track_id, "aac");
-        if legacy.exists() {
-            let _ = fs::remove_file(legacy).await;
-        }
         Ok(())
     }
 }

@@ -70,7 +70,7 @@ class AddToPlaylistDialog extends SignalWidget {
               isSelected: membershipKinds.contains(p.kind),
               leading: p.coverUrl == null
                   ? null
-                  : AppCover(coverUrl: p.coverUrl, url: p.coverUrl, size: 48),
+                  : AppCover(coverUrl: p.coverUrl, size: 48),
             ),
           ),
           const TrackSheetAction(

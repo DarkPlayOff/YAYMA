@@ -90,10 +90,7 @@ class WindowPlacement {
   static Future<Map<String, dynamic>?> _read() async {
     try {
       final file = await _file();
-      if (!file.existsSync()) {
-        await _migrateLegacy();
-        if (!file.existsSync()) return null;
-      }
+      if (!file.existsSync()) return null;
       final raw = await file.readAsString();
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic>) return decoded;
@@ -119,24 +116,6 @@ class WindowPlacement {
   static Future<File> _file() async {
     final dir = await getApplicationSupportDirectory();
     return File('${dir.path}${Platform.pathSeparator}$_fileName');
-  }
-
-  /// One-time move from the previous Documents-based location.
-  static Future<void> _migrateLegacy() async {
-    try {
-      final docs = await getApplicationDocumentsDirectory();
-      final legacy = File('${docs.path}${Platform.pathSeparator}$_fileName');
-      if (!legacy.existsSync()) return;
-      final target = await _file();
-      if (target.existsSync()) {
-        await legacy.delete();
-        return;
-      }
-      await target.parent.create(recursive: true);
-      await legacy.rename(target.path);
-    } on Object {
-      // Migration is best-effort only.
-    }
   }
 
   static double? _toDouble(Object? value) {
